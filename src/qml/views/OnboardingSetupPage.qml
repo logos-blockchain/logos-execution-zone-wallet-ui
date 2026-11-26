@@ -35,8 +35,6 @@ ColumnLayout {
     function samePathChosen() {
         return storagePicker.path === configPicker.path
     }
-    // The password is used once, for one open: it never stays in the field.
-    function clearPassword() { passwordField.text = "" }
     // Fill the file fields the person hasn't set yet.
     function prefill(config, storage) {
         if (configPicker.path.length === 0) configPicker.path = config

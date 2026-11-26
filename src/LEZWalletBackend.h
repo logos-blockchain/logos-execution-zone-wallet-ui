@@ -50,7 +50,7 @@ public slots:
     QString createNew(QString password, QString sequencerAddr) override;
     QString openExisting(QString configPath, QString storagePath, QString password) override;
     QString unlockSaved(QString password) override;
-    QStringList defaultWalletFiles() override;
+    QString defaultWalletDirectory() override;
     void copyToClipboard(QString text) override;
     bool checkLabelAvailable(QString label) override;
     QString addLabel(QString label, QString accountIdHex, bool isPublic) override;
@@ -61,8 +61,7 @@ private slots:
 private:
     void persistConfigPath(const QString& path);
     void persistStoragePath(const QString& path);
-    void resolveStartup(int attempt);
-    void lookForDefaultWallet();
+    void lookForDefaultWallet(int attempt);
     void clearSavedPaths();
     void reportNotice(const QString& message);
     QString openErrorText(qint64 err);

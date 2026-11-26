@@ -104,6 +104,7 @@ Rectangle {
         readonly property bool needsPassword: backend !== null && backend.needsPassword
 
         onIsStartupResolvedChanged: if (root.ready) updateStack(isWalletOpen)
+        onNeedsPasswordChanged: if (root.ready) updateStack(isWalletOpen)
 
         property var currentComponent: null
 
@@ -420,10 +421,8 @@ Rectangle {
                 }
                 onDefaultPathsWanted: {
                     if (!backend) return
-                    logos.watch(backend.defaultWalletFiles(),
-                        function(files) {
-                            if (files && files.length === 2) onboarding.offerDefaultPaths(files[0], files[1])
-                        },
+                    logos.watch(backend.defaultWalletDirectory(),
+                        function(dir) { if (dir) onboarding.offerDefaultPaths(dir) },
                         function(error) {})
                 }
 
