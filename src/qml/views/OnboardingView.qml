@@ -26,13 +26,12 @@ ColumnLayout {
     signal openWallet(string configPath, string storagePath, string password)
     signal mnemonicAcknowledged()
     signal unlockWallet(string password)
-    // "I already have a wallet" with no saved paths: ask for the wallet in lez_core's default
-    // folder, offered only when both of its files are there.
+    // "I already have a wallet" with no saved paths: ask for lez_core's default wallet folder.
     signal defaultPathsWanted()
 
     function unlockFailed(message) { welcomePage.unlockFailed(message) }
-    function offerDefaultPaths(config, storage) {
-        setupStep.prefill(config, storage)
+    function offerDefaultPaths(dir) {
+        setupStep.prefill(dir + "/config.json", dir + "/storage.json")
     }
 
     function showRecoveryPhrase(mnemonic) {
@@ -285,13 +284,14 @@ ColumnLayout {
                 objectName: "lezOnboardingSetupStep"
                 errorMessage: d.step === "setup" ? root.openError : ""
                 onErrorRaised: (message) => root.openError = message
-                // With no wallet saved here, "I already have a wallet" starts from the wallet in
-                // lez_core's default folder when both its files are there. With one saved, this
-                // route is for another wallet, so its fields start empty.
+                // "I already have a wallet" starts from the saved wallet's files, else from
+                // lez_core's default folder, never from empty fields.
                 onModeChanged: {
-                    if (mode !== "existing" || root.savedWallet
-                        || storagePath.length > 0 || configPath.length > 0) return
-                    root.defaultPathsWanted()
+                    if (mode !== "existing" || storagePath.length > 0 || configPath.length > 0) return
+                    if (root.savedStoragePath.length > 0 && root.savedConfigPath.length > 0)
+                        prefill(root.savedConfigPath, root.savedStoragePath)
+                    else
+                        root.defaultPathsWanted()
                 }
             }
 
