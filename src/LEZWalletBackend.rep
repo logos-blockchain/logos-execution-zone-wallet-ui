@@ -15,6 +15,9 @@ class LEZWalletBackend
     // the wallet uses the testnet sequencer, else "" (unknown: not guessed for other sequencers).
     PROP(QString depositChannelId READONLY)
     PROP(QString localhostUrl READONLY)
+    PROP(QString devnetUrl READONLY)
+    // Why the wallet isn't keeping up with the chain, in words; "" when it is.
+    PROP(QString syncProblem READONLY)
 
     SLOT(QString createAccountPublic())
     SLOT(QString createAccountPrivate())
