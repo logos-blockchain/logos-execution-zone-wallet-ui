@@ -4,6 +4,8 @@
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QJsonArray>
+#include <QJsonValue>
 
 class QTimer;
 struct LogosModules;
@@ -29,6 +31,12 @@ public:
 
     // Load the saved (or default) sequencer config, start it, start the tip poll.
     void start();
+
+    // A network's indexer (JSON-RPC over HTTP), e.g. devnet's :8779. When set, the
+    // explorer reads blocks, transactions and accounts from it and starts no sequencer of
+    // its own, which can't run inside the app yet (logos-execution-zone-module#80).
+    void setIndexerUrl(const QString& url);
+    QString indexerUrl() const { return m_indexerUrl; }
 
     bool applyConfigJson(QString json);
     bool resetSequencerCache();
@@ -74,6 +82,16 @@ private:
     QString readConfigFile() const;
     bool startSequencerFromFile();
 
+    // The indexer call, and the reads in lez_core's JSON shape from either source.
+    QJsonValue indexerCall(const QString& method, const QJsonArray& params, bool* ok);
+    QString srcGetBlocks(const QString& before, int limit);
+    QString srcGetBlockById(const QString& id);
+    QString srcGetBlockByHash(const QString& hash);
+    QString srcGetTransaction(const QString& hash);
+    QString srcGetAccount(const QString& accountId);
+    QString srcGetTransactionsByAccount(const QString& accountId, int offset, int limit);
+    QString srcGetLastFinalizedBlockId();
+
     LogosModules* m_modules = nullptr;
 
     QVariantList m_recentBlocksProp;
@@ -93,4 +111,6 @@ private:
     bool m_polledOnce = false;
     QTimer* m_pollTimer = nullptr;
     bool m_loggerInitialised = false;
+    QString m_indexerUrl;
+    class QNetworkAccessManager* m_net = nullptr;
 };

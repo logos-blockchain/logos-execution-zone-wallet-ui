@@ -68,6 +68,8 @@ class LEZWalletBackend
     // The read-only sequencer's config JSON in effect, and the built-in default.
     PROP(QString explorerConfigText READONLY)
     PROP(QString explorerDefaultConfig READONLY)
+    // The network indexer the Explorer reads from; empty when it uses its own sequencer.
+    PROP(QString explorerIndexerUrl READONLY)
 
     SLOT(bool explorerApplyConfigJson(QString json))
     SLOT(bool explorerResetSequencerCache())

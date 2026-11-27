@@ -12,6 +12,11 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QUrl>
+#include <QNetworkRequest>
+#include <QNetworkReply>
+#include <QNetworkAccessManager>
+#include <QEventLoop>
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QJsonValue>
@@ -364,8 +369,10 @@ void ExplorerService::start() {
         // This first attempt races the core module's own startup: the call
         // no-ops (returns 0) if the module isn't listening yet. pollTip keeps
         // retrying while the status stays silent.
-        m_autoStartRetriesLeft = kAutoStartRetries;
-        startSequencerFromFile();
+        if (m_indexerUrl.isEmpty()) {
+            m_autoStartRetriesLeft = kAutoStartRetries;
+            startSequencerFromFile();
+        }
     }
 
     // The core pushes no events — poll the tip for live head updates.
@@ -445,7 +452,7 @@ bool ExplorerService::resetSequencerCache() {
 }
 
 void ExplorerService::refreshBlocks() {
-    const QString json = m_modules->lez_core.getBlocks(QString(), QStringLiteral("10"));
+    const QString json = srcGetBlocks(QString(), 10);
     m_recentBlocks = parseBlockArrayJson(json);
 
     m_newestLoadedId = 0;
@@ -467,7 +474,7 @@ void ExplorerService::loadMoreBlocks() {
         return; // already at genesis
     }
     const QString json =
-        m_modules->lez_core.getBlocks(QString::number(m_oldestLoadedId), QStringLiteral("10"));
+        srcGetBlocks(QString::number(m_oldestLoadedId), 10);
     const QVariantList older = parseBlockArrayJson(json);
     if (older.isEmpty()) {
         return;
@@ -484,25 +491,23 @@ void ExplorerService::loadMoreBlocks() {
 }
 
 QVariantMap ExplorerService::getBlockById(QString id) {
-    return blockJsonToMap(m_modules->lez_core.getBlockById(id));
+    return blockJsonToMap(srcGetBlockById(id));
 }
 
 QVariantMap ExplorerService::getBlockByHash(QString hash) {
-    return blockJsonToMap(m_modules->lez_core.getBlockByHash(hash));
+    return blockJsonToMap(srcGetBlockByHash(hash));
 }
 
 QVariantMap ExplorerService::getTransaction(QString hash) {
-    return txJsonToMap(m_modules->lez_core.getTransaction(hash));
+    return txJsonToMap(srcGetTransaction(hash));
 }
 
 QVariantMap ExplorerService::getAccount(QString accountId) {
-    return accountJsonToMap(accountId, m_modules->lez_core.getAccount(accountId));
+    return accountJsonToMap(accountId, srcGetAccount(accountId));
 }
 
 QVariantList ExplorerService::getTransactionsByAccount(QString accountId, int offset, int limit) {
-    const QString json = m_modules->lez_core.getTransactionsByAccount(
-        accountId, QString::number(offset), QString::number(limit)
-    );
+    const QString json = srcGetTransactionsByAccount(accountId, offset, limit);
     if (json.isEmpty()) {
         return {};
     }
@@ -617,8 +622,27 @@ void ExplorerService::pollTip() {
     // One status call drives both the sync banner and the feed: indexedBlockId
     // is the L2 tip we page from.
     // TODO: Replace with normal status after [955](https://github.com/logos-blockchain/logos-execution-zone/pull/955) merged in LEZ.
-    const QString statusJson = m_modules->lez_core.getLastFinalizedBlockId();
+    const QString statusJson = srcGetLastFinalizedBlockId();
     const quint64 tip = applySyncStatus(statusJson);
+    // An indexer says how it's doing (CaughtUp, Syncing, Stalled...): show that, not the
+    // "syncing" a bare block id reads as.
+    if (!m_indexerUrl.isEmpty()) {
+        bool ok = false;
+        const QJsonObject st = indexerCall(QStringLiteral("getStatus"), QJsonArray{}, &ok).toObject();
+        if (ok) {
+            QVariantMap status;
+            const QString state = st.value(QStringLiteral("state")).toString();
+            status.insert(QStringLiteral("state"), state.isEmpty() ? QStringLiteral("Syncing") : state);
+            status.insert(QStringLiteral("blockId"),
+                          static_cast<qulonglong>(st.value(QStringLiteral("indexed_block_id")).toDouble()));
+            const QString err = st.value(QStringLiteral("last_error")).toString();
+            const QString stall = st.value(QStringLiteral("stall_reason")).toString();
+            status.insert(QStringLiteral("error"), !err.isEmpty() ? err : stall);
+            setSyncStatus(status);
+            setConnectionStatus(state == QLatin1String("Stalled") || !err.isEmpty()
+                                ? QStringLiteral("Error") : QStringLiteral("Connected"));
+        }
+    }
 
     // Launch auto-start retry: an empty status means no sequencer is running —
     // either the module was still booting when onContextReady's start call
@@ -714,7 +738,7 @@ void ExplorerService::clearBlockFeed() {
 }
 
 QVariantMap ExplorerService::fetchBlock(quint64 blockId) {
-    return blockJsonToMap(m_modules->lez_core.getBlockById(QString::number(blockId)));
+    return blockJsonToMap(srcGetBlockById(QString::number(blockId)));
 }
 
 QVariantList ExplorerService::parseBlockArrayJson(const QString& json) const {
@@ -870,4 +894,228 @@ bool ExplorerService::startSequencerFromFile() {
     }
     m_lastStartError.clear();
     return true;
+}
+
+// ---- Reading from a network's indexer --------------------------------------------------
+//
+// The indexer answers the same reads lez_core does (getBlocks, getBlockById, ...), as
+// JSON-RPC over HTTP, but in the chain's own nested shape. These turn it into lez_core's
+// flattened shape, so the parsers above and every page stay as they are.
+
+namespace {
+
+QString bytesToHex(const QJsonValue& v) {
+    if (v.isString())
+        return v.toString();
+    QByteArray bytes;
+    for (const auto& b : v.toArray())
+        bytes.append(static_cast<char>(b.toInt()));
+    return QString::fromLatin1(bytes.toHex());
+}
+
+// {"Public": {...}} / {"PrivacyPreserving": {...}} -> lez_core's tx object.
+QJsonObject indexerTxToCore(const QJsonObject& wrapped) {
+    QJsonObject out;
+    if (wrapped.isEmpty())
+        return out;
+    const QString type = wrapped.keys().first();
+    const QJsonObject o = wrapped.value(type).toObject();
+    const QJsonObject msg = o.value(QStringLiteral("message")).toObject();
+    const QJsonObject ctx = msg.value(QStringLiteral("public_context")).toObject();
+    const QJsonObject witness = o.value(QStringLiteral("witness_set")).toObject();
+
+    out.insert(QStringLiteral("hash"), o.value(QStringLiteral("hash")));
+    out.insert(QStringLiteral("type"), type);
+
+    QJsonArray accounts;
+    for (const auto& a : ctx.value(QStringLiteral("actors")).toArray()) {
+        const QJsonObject actor = a.toObject();
+        QJsonObject ref;
+        ref.insert(QStringLiteral("account_id"), actor.value(QStringLiteral("account_id")));
+        ref.insert(QStringLiteral("program_account_id"), actor.value(QStringLiteral("program_account_id")));
+        accounts.append(ref);
+    }
+    out.insert(QStringLiteral("accounts"), accounts);
+    out.insert(QStringLiteral("signature_count"),
+               witness.value(QStringLiteral("signatures_and_public_keys")).toArray().size());
+
+    const QJsonValue fee = msg.value(QStringLiteral("fee"));
+    if (fee.isObject())
+        out.insert(QStringLiteral("fee"), fee);
+
+    if (type == QLatin1String("Public")) {
+        const QJsonObject root = msg.value(QStringLiteral("root")).toObject();
+        out.insert(QStringLiteral("program_account_id"),
+                   root.value(QStringLiteral("to")).toObject().value(QStringLiteral("program_account_id")));
+        out.insert(QStringLiteral("message"), bytesToHex(root.value(QStringLiteral("message"))));
+    } else {
+        // Best effort until a private transaction is seen on a network: the proof's size,
+        // and the private actions when the message lists them.
+        const QJsonValue proof = witness.value(QStringLiteral("proof"));
+        const int proofSize = proof.isArray() ? proof.toArray().size()
+                            : proof.isString() ? proof.toString().size() / 2 : 0;
+        out.insert(QStringLiteral("proof_size"), proofSize);
+        out.insert(QStringLiteral("private_actions_count"),
+                   msg.value(QStringLiteral("private_actions")).toArray().size());
+    }
+    return out;
+}
+
+QJsonObject indexerBlockToCore(const QJsonObject& b) {
+    QJsonObject out;
+    if (b.isEmpty())
+        return out;
+    const QJsonObject header = b.value(QStringLiteral("header")).toObject();
+    out.insert(QStringLiteral("block_id"), header.value(QStringLiteral("block_id")));
+    out.insert(QStringLiteral("hash"), header.value(QStringLiteral("hash")));
+    out.insert(QStringLiteral("prev_block_hash"), header.value(QStringLiteral("prev_block_hash")));
+    out.insert(QStringLiteral("timestamp"), header.value(QStringLiteral("timestamp")));
+    if (b.contains(QStringLiteral("bedrock_status")))
+        out.insert(QStringLiteral("bedrock_status"), b.value(QStringLiteral("bedrock_status")));
+    QJsonArray txs;
+    for (const auto& t : b.value(QStringLiteral("body")).toObject().value(QStringLiteral("transactions")).toArray())
+        txs.append(indexerTxToCore(t.toObject()));
+    out.insert(QStringLiteral("transactions"), txs);
+    return out;
+}
+
+QString toJson(const QJsonObject& o) {
+    return o.isEmpty() ? QString() : QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
+}
+QString toJson(const QJsonArray& a) {
+    return QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact));
+}
+
+} // namespace
+
+void ExplorerService::setIndexerUrl(const QString& url) {
+    const QString trimmed = url.trimmed();
+    if (trimmed == m_indexerUrl)
+        return;
+    m_indexerUrl = trimmed;
+    if (!m_indexerUrl.isEmpty()) {
+        // No local sequencer to wait for: stop the auto-start retries and read now.
+        m_autoStartRetriesLeft = 0;
+        m_lastStartError.clear();
+        resetPollBaseline();
+        refreshBlocks();
+    }
+    pollTip();
+    emit stateChanged();
+}
+
+QJsonValue ExplorerService::indexerCall(const QString& method, const QJsonArray& params, bool* ok) {
+    if (ok) *ok = false;
+    if (m_indexerUrl.isEmpty())
+        return {};
+    if (!m_net)
+        m_net = new QNetworkAccessManager(this);
+    QNetworkRequest req{QUrl(m_indexerUrl)};
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setTransferTimeout(8000);
+    QJsonObject body;
+    body.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
+    body.insert(QStringLiteral("id"), 1);
+    body.insert(QStringLiteral("method"), method);
+    body.insert(QStringLiteral("params"), params);
+    QNetworkReply* reply = m_net->post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    // Synchronous, like the lez_core calls it stands in for; bounded by the timeout.
+    QEventLoop loop;
+    connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    loop.exec();
+    reply->deleteLater();
+    if (reply->error() != QNetworkReply::NoError)
+        return {};
+    const QJsonObject resp = QJsonDocument::fromJson(reply->readAll()).object();
+    if (resp.contains(QStringLiteral("error")))
+        return {};
+    if (ok) *ok = true;
+    return resp.value(QStringLiteral("result"));
+}
+
+QString ExplorerService::srcGetBlocks(const QString& before, int limit) {
+    if (m_indexerUrl.isEmpty())
+        return m_modules->lez_core.getBlocks(before, QString::number(limit));
+    QJsonArray params;
+    params.append(before.isEmpty() ? QJsonValue() : QJsonValue(before.toLongLong()));
+    params.append(limit);
+    bool ok = false;
+    const QJsonArray blocks = indexerCall(QStringLiteral("getBlocks"), params, &ok).toArray();
+    if (!ok)
+        return {};
+    QJsonArray out;
+    for (const auto& b : blocks)
+        out.append(indexerBlockToCore(b.toObject()));
+    return toJson(out);
+}
+
+QString ExplorerService::srcGetBlockById(const QString& id) {
+    if (m_indexerUrl.isEmpty())
+        return m_modules->lez_core.getBlockById(id);
+    bool ok = false;
+    return toJson(indexerBlockToCore(
+        indexerCall(QStringLiteral("getBlockById"), QJsonArray{id.toLongLong()}, &ok).toObject()));
+}
+
+QString ExplorerService::srcGetBlockByHash(const QString& hash) {
+    if (m_indexerUrl.isEmpty())
+        return m_modules->lez_core.getBlockByHash(hash);
+    bool ok = false;
+    return toJson(indexerBlockToCore(
+        indexerCall(QStringLiteral("getBlockByHash"), QJsonArray{hash}, &ok).toObject()));
+}
+
+QString ExplorerService::srcGetTransaction(const QString& hash) {
+    if (m_indexerUrl.isEmpty())
+        return m_modules->lez_core.getTransaction(hash);
+    bool ok = false;
+    return toJson(indexerTxToCore(
+        indexerCall(QStringLiteral("getTransaction"), QJsonArray{hash}, &ok).toObject()));
+}
+
+QString ExplorerService::srcGetAccount(const QString& accountId) {
+    if (m_indexerUrl.isEmpty())
+        return m_modules->lez_core.getAccount(accountId);
+    bool ok = false;
+    const QJsonValue v = indexerCall(QStringLiteral("getAccountSummary"), QJsonArray{accountId}, &ok);
+    if (!ok || !v.isObject())
+        return {};
+    const QJsonObject s = v.toObject();
+    QJsonObject out;
+    out.insert(QStringLiteral("balance"), s.value(QStringLiteral("balance")));
+    out.insert(QStringLiteral("nonce"), s.value(QStringLiteral("nonce")));
+    QJsonArray states;
+    for (const auto& st : s.value(QStringLiteral("actor_states")).toArray()) {
+        const QJsonObject o = st.toObject();
+        QJsonObject m;
+        m.insert(QStringLiteral("program_account_id"), o.value(QStringLiteral("program_account_id")));
+        m.insert(QStringLiteral("data_size"), o.value(QStringLiteral("len")));
+        states.append(m);
+    }
+    out.insert(QStringLiteral("actor_states"), states);
+    return toJson(out);
+}
+
+QString ExplorerService::srcGetTransactionsByAccount(const QString& accountId, int offset, int limit) {
+    if (m_indexerUrl.isEmpty())
+        return m_modules->lez_core.getTransactionsByAccount(accountId, QString::number(offset), QString::number(limit));
+    bool ok = false;
+    const QJsonArray txs = indexerCall(QStringLiteral("getTransactionsByAccount"),
+                                       QJsonArray{accountId, offset, limit}, &ok).toArray();
+    if (!ok)
+        return {};
+    QJsonArray out;
+    for (const auto& t : txs)
+        out.append(indexerTxToCore(t.toObject()));
+    return toJson(out);
+}
+
+QString ExplorerService::srcGetLastFinalizedBlockId() {
+    if (m_indexerUrl.isEmpty())
+        return m_modules->lez_core.getLastFinalizedBlockId();
+    bool ok = false;
+    const QJsonValue v = indexerCall(QStringLiteral("getLastFinalizedBlockId"), QJsonArray{}, &ok);
+    if (!ok || v.isNull())
+        return {};
+    return QString::number(static_cast<qulonglong>(v.toDouble()));
 }
