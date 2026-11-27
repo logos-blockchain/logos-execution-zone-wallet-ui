@@ -48,6 +48,8 @@ constexpr int POLL_INTERVAL_MS = 15000;
     // The developers' pre-release network: seq-0 of the v0.4.0-rc3 devnet deployment, until it
     // has a DNS name. Users get testnet by default.
     const char DEVNET_URL[] = "http://46.225.45.199:3040";
+    // The devnet's indexer, on the sequencers' host (LEZ v0.4.0-rc3 devnet announcement).
+    constexpr int DEVNET_INDEXER_PORT = 8779;
     const int WALLET_FFI_SUCCESS = 0;
     // wallet_ffi_open: the storage did not decrypt (wrong password, or a damaged file).
     const int WALLET_FFI_WRONG_PASSWORD = 25;
@@ -423,6 +425,20 @@ void LEZWalletBackend::refreshSequencerAddr()
     }
     if (!addr.isEmpty() && channelId().isEmpty())
         fetchChannelId();
+
+    // The Explorer reads from the network's indexer when it has one we know of; the
+    // in-app sequencer can't start yet (logos-execution-zone-module#80). Devnet only for
+    // now: testnet's indexer address comes with the v0.4 launch.
+    QString indexer;
+    const QUrl seq(addr), devnet(QString::fromLatin1(DEVNET_URL));
+    if (!addr.isEmpty() && seq.host() == devnet.host()) {
+        QUrl idx;
+        idx.setScheme(seq.scheme());
+        idx.setHost(seq.host());
+        idx.setPort(DEVNET_INDEXER_PORT);
+        indexer = idx.toString();
+    }
+    m_explorer->setIndexerUrl(indexer);
 }
 
 // The channel a deposit has to name: asked of the sequencer itself (getChannelId), since
@@ -832,6 +848,7 @@ void LEZWalletBackend::forwardExplorerState()
     setExplorerSyncStatus(m_explorer->syncStatus());
     setExplorerConfigText(m_explorer->configText());
     setExplorerDefaultConfig(m_explorer->defaultConfig());
+    setExplorerIndexerUrl(m_explorer->indexerUrl());
 }
 
 bool LEZWalletBackend::explorerApplyConfigJson(QString json) { return m_explorer->applyConfigJson(json); }

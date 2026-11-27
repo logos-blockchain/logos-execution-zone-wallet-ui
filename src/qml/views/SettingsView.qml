@@ -93,9 +93,23 @@ ColumnLayout {
         objectName: "lezSettingsExplorer"
         label: qsTr("Explorer")
         labelPixelSize: root.labelPixelSize
+        // On a network with a known indexer the Explorer reads from it, and the settings
+        // below (its own sequencer) aren't used.
+        readonly property string indexer: root.walletBackend ? root.walletBackend.explorerIndexerUrl : ""
         Note {
-            text: qsTr("The Explorer rebuilds LEZ blocks from a Logos Blockchain node and the LEZ "
-                       + "channel on it. It starts with these settings; Save restarts it.")
+            visible: parent.parent.indexer.length > 0
+            text: qsTr("Reading from this network's indexer:")
+        }
+        Value {
+            visible: parent.parent.indexer.length > 0
+            value: parent.parent.indexer
+        }
+        Note {
+            text: parent.parent.indexer.length > 0
+                  ? qsTr("Without an indexer the Explorer rebuilds LEZ blocks itself from a Logos "
+                         + "Blockchain node, with these settings:")
+                  : qsTr("The Explorer rebuilds LEZ blocks from a Logos Blockchain node and the LEZ "
+                         + "channel on it. It starts with these settings; Save restarts it.")
         }
         Loader {
             Layout.fillWidth: true
