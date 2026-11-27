@@ -22,6 +22,8 @@ Rectangle {
     property string balance: ""
     property bool isPublic: true
     property string keysJson: ""
+    // Too narrow for the name and the balance on one line.
+    readonly property bool narrow: width < 360
 
     signal labelRequested(string accountId, bool isPublic)
     signal viewInExplorerRequested(string accountIdBase58)
@@ -61,8 +63,11 @@ Rectangle {
                 LogosText {
                     id: nameText
                     objectName: "lezAccountName"
+                    // Its own width; it elides only when the row truly runs out of room
+                    // (a long name), never because a spacer took half of it.
                     Layout.fillWidth: true
-                    Layout.preferredWidth: 1
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: Math.ceil(implicitWidth)
                     Layout.maximumWidth: Math.ceil(implicitWidth)
                     text: root.name || ("Account " + Format.shortenHead(root.address))
                     textFormat: Text.PlainText
@@ -85,10 +90,20 @@ Rectangle {
                 Item { Layout.fillWidth: true }
                 LogosText {
                     objectName: "lezAccountBalance"
+                    visible: !root.narrow
                     text: root.balance.length > 0 ? Units.format(root.balance) : "—"
                     textFormat: Text.PlainText
                     color: Theme.palette.primary
                 }
+            }
+
+            // Narrow: the balance on its own line, so the name isn't squeezed to "Acc…".
+            LogosText {
+                objectName: "lezAccountBalanceNarrow"
+                visible: root.narrow
+                text: root.balance.length > 0 ? Units.format(root.balance) : "—"
+                textFormat: Text.PlainText
+                color: Theme.palette.primary
             }
 
             RowLayout {

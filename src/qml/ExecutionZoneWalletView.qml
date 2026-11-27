@@ -392,6 +392,28 @@ Rectangle {
     }
     // ---- Tabs, by key. Unlocked: the app's six; on the way in: back to the wallet, or Explorer.
     property string currentTab: "wallet"
+    // Narrow window (a phone, or a thin panel): the chip goes under the subtitle.
+    readonly property bool narrow: width < 560
+    component NetworkChip: LogosBadge {
+        id: networkChip
+        readonly property string name: root.networkNameOf(root.backend ? root.backend.sequencerAddr : "")
+        readonly property bool problem: root.backend !== null && root.backend.syncProblem.length > 0
+        readonly property bool syncing: root.backend !== null && root.backend.currentBlockHeight > 0
+                                        && root.backend.currentBlockHeight - root.backend.lastSyncedBlock > 10
+        // A few blocks behind is normal between polls: only a real catch-up reads as syncing.
+        Layout.alignment: Qt.AlignVCenter
+        visible: d.isWalletOpen && name.length > 0
+        text: name + " · " + (problem ? qsTr("Not syncing") : syncing ? qsTr("Syncing") : qsTr("Synced"))
+        color: problem ? Theme.palette.error : syncing ? Theme.palette.warning : Theme.palette.accentOrange
+        HoverHandler { id: networkChipHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: root.currentTab = "settings" }
+        ToolTip.visible: networkChipHover.hovered
+        ToolTip.delay: 400
+        ToolTip.text: (root.backend ? root.backend.sequencerAddr : "")
+                      + (root.backend && root.backend.syncProblem.length ? "\n" + root.backend.syncProblem : "")
+    }
+
+
     signal tabReselected(string key)
     readonly property var tabKeys: d.isWalletOpen
         ? ["balance", "send", "bridge", "explorer", "settings"]
@@ -458,31 +480,21 @@ Rectangle {
                     color: Theme.palette.textSecondary
                     font.pixelSize: Theme.typography.secondaryText
                 }
+                NetworkChip {
+                    objectName: "networkChipNarrow"
+                    Layout.topMargin: Theme.spacing.small
+                    visible: root.narrow && d.isWalletOpen && name.length > 0
+                }
             }
 
             Item { Layout.fillWidth: true }
 
-            // The network chip, as in the other wallet apps: the network and its sync state, in
-            // the state's colour (a test network is orange when all is well); details on hover,
-            // Settings on a click.
-            LogosBadge {
-                id: networkChip
+            // The network chip, as in the other wallet apps: beside the title, or under the
+            // subtitle on a narrow window.
+            NetworkChip {
                 objectName: "networkChip"
-                readonly property string name: root.networkNameOf(root.backend ? root.backend.sequencerAddr : "")
-                readonly property bool problem: root.backend !== null && root.backend.syncProblem.length > 0
-                readonly property bool syncing: root.backend !== null && root.backend.currentBlockHeight > 0
-                                                && root.backend.currentBlockHeight - root.backend.lastSyncedBlock > 10
-                // A few blocks behind is normal between polls: only a real catch-up reads as syncing.
                 Layout.alignment: Qt.AlignVCenter
-                visible: d.isWalletOpen && name.length > 0
-                text: name + " · " + (problem ? qsTr("Not syncing") : syncing ? qsTr("Syncing") : qsTr("Synced"))
-                color: problem ? Theme.palette.error : syncing ? Theme.palette.warning : Theme.palette.accentOrange
-                HoverHandler { id: networkChipHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: root.currentTab = "settings" }
-                ToolTip.visible: networkChipHover.hovered
-                ToolTip.delay: 400
-                ToolTip.text: (root.backend ? root.backend.sequencerAddr : "")
-                              + (root.backend && root.backend.syncProblem.length ? "\n" + root.backend.syncProblem : "")
+                visible: !root.narrow && d.isWalletOpen && name.length > 0
             }
         }
 
@@ -497,6 +509,9 @@ Rectangle {
                     required property string modelData
                     objectName: "lezTab_" + modelData
                     text: root.tabTitles[modelData]
+                    // At least its label's width; on a narrow window the bar scrolls sideways.
+                    width: Math.max(implicitWidth + Theme.spacing.large,
+                                    appTabs.availableWidth / Math.max(1, root.tabKeys.length))
                     // Clicking the tab you're on goes to its start (an account's page back to
                     // the list), as a tab does in the other wallets.
                     onClicked: {

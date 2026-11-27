@@ -174,10 +174,13 @@ Item {
             label: qsTr("To")
             labelPixelSize: transferTypeBar.font.pixelSize
 
-            RowLayout {
+            // The field and My accounts side by side; stacked when there isn't room for both.
+            GridLayout {
                 id: toRow
                 Layout.fillWidth: true
-                spacing: Theme.spacing.small
+                columns: width < 380 ? 1 : 2
+                columnSpacing: Theme.spacing.small
+                rowSpacing: Theme.spacing.small
 
                 LogosTextField {
                     id: toField
@@ -212,6 +215,7 @@ Item {
                 LogosButton {
                     id: myAccountsButton
                     objectName: "lezSendMyAccounts"
+                    Layout.fillWidth: toRow.columns === 1
                     text: qsTr("My accounts")
                     enabled: ownList.count > 0
                     onClicked: ownPopup.open()

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 import Logos.Theme
 import Logos.Controls
@@ -36,6 +37,10 @@ LogosTabButton {
 
     leftPadding: Theme.spacing.large
     rightPadding: Theme.spacing.large
+
+    // A TabBar splits its width equally, even when the labels don't fit, and they then
+    // overlap. Never narrower than the label: past that the bar scrolls sideways.
+    width: Math.max(implicitWidth, TabBar.tabBar ? TabBar.tabBar.availableWidth / Math.max(1, TabBar.tabBar.count) : implicitWidth)
 
     font.weight: root.checked ? Theme.typography.weightBold
                               : Theme.typography.weightMedium
