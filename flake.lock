@@ -42,11 +42,11 @@
         "nix-bundle-lgx": "nix-bundle-lgx_2"
       },
       "locked": {
-        "lastModified": 1795827352,
-        "narHash": "sha256-k5ogWuigjJmM+75qDJP627BlJzJaK0aol1mi5xBYKvo=",
+        "lastModified": 1796048678,
+        "narHash": "sha256-mqXzAYaVXGO4HDMXgf4eCYkv50aQWepwYo0vroyYfbw=",
         "owner": "logos-blockchain",
         "repo": "logos-execution-zone-module",
-        "rev": "371831f8232199692404bfb3d5fd982143525891",
+        "rev": "bffb7082b15a942055e7f0e0f4f847baa3d37396",
         "type": "github"
       },
       "original": {
@@ -233,16 +233,16 @@
         "rust-rapidsnark": "rust-rapidsnark"
       },
       "locked": {
-        "lastModified": 1795824731,
-        "narHash": "sha256-KKz3ZDTOzMiPpzl9sd3guv2br+E+5Ld7XHtCU+cam0s=",
+        "lastModified": 1796042513,
+        "narHash": "sha256-mA9stV3aha0PIpnEsltpwwT9ccGvqa42kFpXbw1F0QU=",
         "owner": "logos-blockchain",
         "repo": "logos-execution-zone",
-        "rev": "cee9f7a7db7d5abb742e3cf1c2efb806b3690407",
+        "rev": "347821138182b9daf09b5a8472ef003d959f51b2",
         "type": "github"
       },
       "original": {
         "owner": "logos-blockchain",
-        "ref": "v0.4.0-rc5",
+        "ref": "v0.4.1",
         "repo": "logos-execution-zone",
         "type": "github"
       }
