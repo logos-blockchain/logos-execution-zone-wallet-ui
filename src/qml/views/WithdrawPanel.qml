@@ -93,6 +93,35 @@ ColumnLayout {
                 TapHandler { onTapped: toField.text = "" }
             }
         }
+
+        // Ask a Blockchain app for one of the user's own accounts (blockchain.withdraw_target)
+        // instead of pasting a key. Without such an app it says so.
+        LogosButton {
+            objectName: "withdrawChooseAccount"
+            text: qsTr("Choose in Blockchain app")
+            font.pixelSize: Theme.typography.secondaryText
+            onClicked: {
+                chooseNote.text = ""
+                logos.request("blockchain.withdraw_target", {}, function (res) {
+                    const key = res.ok && res.data ? String(res.data.public_key_hex || "").trim() : ""
+                    if (/^[0-9a-fA-F]{64}$/.test(key))
+                        toField.text = key.toLowerCase()
+                    else if (!res.ok && res.error === "unavailable")
+                        chooseNote.text = qsTr("No Blockchain app that can pick an account is installed. Paste the public key instead.")
+                    else if (res.ok)
+                        chooseNote.text = qsTr("The Blockchain app didn't return a public key. Paste it instead.")
+                })
+            }
+        }
+
+        LogosText {
+            id: chooseNote
+            Layout.fillWidth: true
+            visible: text.length > 0
+            wrapMode: Text.WordWrap
+            font.pixelSize: Theme.typography.secondaryText
+            color: Theme.palette.textSecondary
+        }
     }
 
     // Amount, the token inside the field, what the account has under it.

@@ -886,7 +886,12 @@ bool ExplorerService::startSequencerFromFile() {
         m_loggerInitialised = true;
     }
     m_modules->lez_core.stop_sequencer();
-    const qlonglong code = m_modules->lez_core.start_sequencer(configFilePath());
+    // lez_core 0.8: start_sequencer(home, overrides). The home holds the sequencer's database;
+    // the config comes from our own file rather than <home>/sequencer_config.json.
+    const QString cfg = configFilePath();
+    const QString overrides = QString::fromUtf8(
+        QJsonDocument(QJsonObject{{QStringLiteral("config"), cfg}}).toJson(QJsonDocument::Compact));
+    const qlonglong code = m_modules->lez_core.start_sequencer(QFileInfo(cfg).absolutePath(), overrides);
     if (code != 0) {
         m_lastStartError = startErrorMessage(code);
         emit error(m_lastStartError);
