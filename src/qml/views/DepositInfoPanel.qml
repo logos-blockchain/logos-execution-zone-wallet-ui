@@ -29,9 +29,10 @@ ColumnLayout {
 
     function refresh() {
         root.keyCommitment = ""
-        if (!root.walletBackend || accountCombo.currentIndex < 0) return
+        const accountId = accountCombo.currentValue || ""
+        if (!root.walletBackend || accountId.length === 0) return
         root.loading = true
-        logos.watch(root.walletBackend.getPublicAccountKey(accountCombo.currentValue),
+        logos.watch(root.walletBackend.getPublicAccountKey(accountId),
             function (key) {
                 root.loading = false
                 const k = (key || "").trim().toLowerCase()
@@ -68,7 +69,10 @@ ColumnLayout {
             Layout.fillWidth: true
             model: root.publicAccountModel
             visible: count > 0
-            onCurrentIndexChanged: root.refresh()
+            // currentValue, not currentIndex: when accounts arrive after the panel, the index
+            // changes before the value does, and an empty id makes the key lookup fail.
+            onCurrentValueChanged: root.refresh()
+            onCountChanged: if (count > 0 && currentIndex < 0) currentIndex = 0
             Component.onCompleted: if (count > 0 && currentIndex < 0) currentIndex = 0
         }
         LogosText {

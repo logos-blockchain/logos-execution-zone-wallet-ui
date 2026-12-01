@@ -125,7 +125,7 @@ LogosDialog {
             LogosButton {
                 objectName: "depositTargetConfirm"
                 text: root.busy ? qsTr("Preparing…") : qsTr("Use this account")
-                enabled: !root.busy && root.accountCount > 0 && accountCombo.currentIndex >= 0
+                enabled: !root.busy && root.accountCount > 0 && (accountCombo.currentValue || "").length > 0
                 onClicked: {
                     root.busy = true
                     root.errorText = ""
