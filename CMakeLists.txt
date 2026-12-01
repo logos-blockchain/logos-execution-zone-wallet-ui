@@ -22,6 +22,8 @@ logos_module(
         src/LEZAccountFilterModel.cpp
     FIND_PACKAGES
         Qt6Gui
+        Qt6Network
     LINK_LIBRARIES
         Qt6::Gui
+        Qt6::Network
 )

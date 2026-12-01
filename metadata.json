@@ -10,6 +10,12 @@
   "icon": "src/icons/lez_wallet.png",
   "view": "qml/ExecutionZoneWalletView.qml",
   "dependencies": [{"name": "lez_core", "version": ">=0.8.0"}],
+  "provides": [
+    {"intent": "lez.deposit_target"}
+  ],
+  "uses": [
+    {"intent": "blockchain.withdraw_target", "cardinality": "single"}
+  ],
   "nix": {
     "packages": {
       "build": [],

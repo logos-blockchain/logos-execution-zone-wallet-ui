@@ -6,6 +6,7 @@ import Logos.Theme
 import Logos.Controls
 import "views"
 import "popups"
+import "Base58.js" as Base58
 
 Rectangle {
     id: root
@@ -132,6 +133,7 @@ Rectangle {
     // A notice raised at startup (saved files gone, a wallet that can't be read) can come before
     // the view is connected: show what the backend holds once it is ready.
     onReadyChanged: {
+        depositTarget.show()
         if (!ready) return
         d.updateStack(d.isWalletOpen)
         d.showNotice(LogosNotice.Error, root.backend.notice)
@@ -219,6 +221,90 @@ Rectangle {
                 ffiErrors.applyTransferResult(dashboard, raw)
             })
         }
+    }
+
+    // Another app asks where a deposit from the Logos Blockchain should land (lez.deposit_target).
+    // The user picks a public account here; the answer carries its deposit code (the bridge
+    // metadata: base58 of 01 00 00 + the account's 32-byte key commitment) and the channel this
+    // wallet's sequencer reads, so the requester never builds either. A request that arrives before
+    // the wallet is open waits until it is.
+    QtObject {
+        id: depositTarget
+
+        property string requestId: ""
+        property string requester: ""
+
+        function receive(reqId, requesterName) {
+            if (requestId.length > 0)               // one at a time: a newer request replaces it
+                logos.respond(requestId, false, undefined, "cancelled")
+            requestId = reqId
+            requester = requesterName || ""
+            show()
+        }
+
+        function show() {
+            if (requestId.length === 0 || !root.ready || !d.isWalletOpen || depositTargetDialog.opened)
+                return
+            depositTargetDialog.requesterName = requester
+            depositTargetDialog.open()
+        }
+
+        function finish(ok, data, error) {
+            if (requestId.length === 0) return
+            logos.respond(requestId, ok, data, error)
+            requestId = ""
+        }
+
+        function answer(accountIdHex) {
+            if (!backend) { depositTargetDialog.fail(qsTr("Wallet backend unavailable.")); return }
+            logos.watch(backend.getPublicAccountKey(accountIdHex),
+                function (key) {
+                    const commitment = (key || "").trim().toLowerCase()
+                    if (!/^[0-9a-f]{64}$/.test(commitment)) {
+                        depositTargetDialog.fail(qsTr("Couldn't read this account's key. Is the account synced?"))
+                        return
+                    }
+                    logos.watch(backend.getChannelId(),
+                        function (channel) {
+                            if (!channel) {
+                                depositTargetDialog.fail(qsTr("Couldn't reach the LEZ sequencer to look up its deposit channel. Check the network and try again."))
+                                return
+                            }
+                            finish(true, {
+                                account_id: Base58.encode(accountIdHex),
+                                account_id_hex: accountIdHex,
+                                key_commitment_hex: commitment,
+                                deposit_code: Base58.encode("010000" + commitment),
+                                channel_id: channel,
+                                sequencer: backend.sequencerAddr
+                            }, "")
+                            depositTargetDialog.finish()
+                        },
+                        function (err) { depositTargetDialog.fail(qsTr("Error: %1").arg(err)) })
+                },
+                function (err) { depositTargetDialog.fail(qsTr("Error: %1").arg(err)) })
+        }
+    }
+
+    Connections {
+        target: logos
+        function onIntentRequested(requestId, intent, params, requesterName) {
+            if (intent === "lez.deposit_target")
+                depositTarget.receive(requestId, requesterName)
+        }
+    }
+
+    // A request waiting for the wallet to open is shown once it is.
+    Connections {
+        target: d
+        function onIsWalletOpenChanged() { depositTarget.show() }
+    }
+
+    DepositTargetDialog {
+        id: depositTargetDialog
+        publicAccountModel: root.publicAccountModel
+        onAccountChosen: (accountIdHex) => depositTarget.answer(accountIdHex)
+        onDeclined: depositTarget.finish(false, undefined, "cancelled")
     }
 
     FeeConfirmDialog {

@@ -3,10 +3,13 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 import Logos.Theme
+import Logos.Controls
 
 import "../controls"
 
-Item {
+// Both directions between LEZ and the Logos Blockchain (L1): a withdrawal is made here; a deposit
+// is made in a Logos Blockchain wallet, so that side shows what the deposit needs.
+ColumnLayout {
     id: root
 
     // --- Public API: data in ---
@@ -16,11 +19,30 @@ Item {
     // --- Public API: signals out ---
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
 
-    WithdrawPanel {
-        anchors.fill: parent
-        publicAccountModel: root.publicAccountModel
-        transferPending: root.transferPending
+    spacing: Theme.spacing.large
 
-        onBridgeWithdrawRequested: (fromId, bedrockAccountPkHex, amount) => root.bridgeWithdrawRequested(fromId, bedrockAccountPkHex, amount)
+    PillTabBar {
+        id: directionBar
+        objectName: "bridgeDirection"
+        Layout.fillWidth: true
+        currentIndex: 0
+        PillTabButton { text: qsTr("To the Logos Blockchain") }
+        PillTabButton { text: qsTr("From the Logos Blockchain") }
+    }
+
+    StackLayout {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        currentIndex: directionBar.currentIndex
+
+        WithdrawPanel {
+            publicAccountModel: root.publicAccountModel
+            transferPending: root.transferPending
+            onBridgeWithdrawRequested: (fromId, bedrockAccountPkHex, amount) => root.bridgeWithdrawRequested(fromId, bedrockAccountPkHex, amount)
+        }
+
+        DepositInfoPanel {
+            publicAccountModel: root.publicAccountModel
+        }
     }
 }

@@ -22,6 +22,7 @@ Item {
 
     QtObject {
         id: d
+        property string pickNote: ""
         readonly property bool sendEnabled: !root.transferPending
                                             && amountField && manualFromField && toField
                                             && amountField.text.length > 0
@@ -67,15 +68,48 @@ Item {
             spacing: Theme.spacing.small
 
             LogosText {
-                text: qsTr("Bedrock (L1) public key")
+                text: qsTr("To (Logos Blockchain public key)")
                 font.pixelSize: Theme.typography.secondaryText
                 color: Theme.palette.textSecondary
             }
 
-            LogosTextField {
-                id: toField
+            RowLayout {
                 Layout.fillWidth: true
-                placeholderText: qsTr("Recipient's Bedrock public key (hex)")
+                spacing: Theme.spacing.small
+
+                LogosTextField {
+                    id: toField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Recipient's public key (hex)")
+                }
+
+                // Ask a Blockchain app for one of the user's own accounts (blockchain.withdraw_target)
+                // instead of pasting a key. Without such an app the shell offers to install one.
+                LogosButton {
+                    objectName: "withdrawChooseAccount"
+                    text: qsTr("Choose in Blockchain app")
+                    onClicked: {
+                        d.pickNote = ""
+                        logos.request("blockchain.withdraw_target", {}, function (res) {
+                            const key = res.ok && res.data ? String(res.data.public_key_hex || "").trim() : ""
+                            if (/^[0-9a-fA-F]{64}$/.test(key))
+                                toField.text = key.toLowerCase()
+                            else if (!res.ok && res.error === "unavailable")
+                                d.pickNote = qsTr("No Blockchain app that can pick an account is installed. Paste the public key instead.")
+                            else if (res.ok)
+                                d.pickNote = qsTr("The Blockchain app didn't return a public key. Paste it instead.")
+                        })
+                    }
+                }
+            }
+
+            LogosText {
+                Layout.fillWidth: true
+                visible: d.pickNote.length > 0
+                wrapMode: Text.WordWrap
+                font.pixelSize: Theme.typography.secondaryText
+                color: Theme.palette.textSecondary
+                text: d.pickNote
             }
         }
 
