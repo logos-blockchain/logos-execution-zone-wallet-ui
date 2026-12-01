@@ -14,8 +14,9 @@ import "../Units.js" as Units
 // hands over the two values it needs.
 //
 // The Blockchain app has no recipient field. The recipient travels in the deposit's
-// metadata, which LEZ reads as borsh DepositMetadata { recipient: Identified(Key(pk)) }:
-// 0x01 (Identified), 0x00 (Key), then the account's 32-byte public key, in base58.
+// metadata, which LEZ reads as borsh DepositMetadata { recipient: Identified(Key(key)) }:
+// 0x01 (Identified), 0x00 (Key), 0x00 (Schnorr), then the account's 32-byte key commitment,
+// in base58 (the layout since LEZ key rotation, logos-execution-zone#1135).
 ColumnLayout {
     id: root
 
@@ -31,7 +32,7 @@ ColumnLayout {
 
     property string publicKeyHex: ""
     readonly property string metadata: publicKeyHex.length === 64
-                                       ? Base58.encode("0100" + publicKeyHex) : ""
+                                       ? Base58.encode("010000" + publicKeyHex) : ""
     readonly property bool onTestnet: networkName === "Testnet"
 
     function loadKey() {

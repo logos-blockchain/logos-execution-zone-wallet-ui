@@ -6,6 +6,7 @@ import Logos.Theme
 import Logos.Controls
 import "views"
 import "popups"
+import "Base58.js" as Base58
 import "explorer"
 
 Rectangle {
@@ -265,23 +266,20 @@ Rectangle {
                         depositTargetDialog.fail(qsTr("Couldn't read this account's key. Is the account synced?"))
                         return
                     }
-                    logos.watch(backend.getChannelId(),
-                        function (channel) {
-                            if (!channel) {
-                                depositTargetDialog.fail(qsTr("Couldn't reach the LEZ sequencer to look up its deposit channel. Check the network and try again."))
-                                return
-                            }
-                            finish(true, {
-                                account_id: Base58.encode(accountIdHex),
-                                account_id_hex: accountIdHex,
-                                key_commitment_hex: commitment,
-                                deposit_code: Base58.encode("010000" + commitment),
-                                channel_id: channel,
-                                sequencer: backend.sequencerAddr
-                            }, "")
-                            depositTargetDialog.finish()
-                        },
-                        function (err) { depositTargetDialog.fail(qsTr("Error: %1").arg(err)) })
+                    const channel = backend.channelId || ""
+                    if (!channel) {
+                        depositTargetDialog.fail(qsTr("Couldn't reach the LEZ sequencer to look up its deposit channel. Check the network and try again."))
+                        return
+                    }
+                    finish(true, {
+                        account_id: Base58.encode(accountIdHex),
+                        account_id_hex: accountIdHex,
+                        key_commitment_hex: commitment,
+                        deposit_code: Base58.encode("010000" + commitment),
+                        channel_id: channel,
+                        sequencer: backend.sequencerAddr
+                    }, "")
+                    depositTargetDialog.finish()
                 },
                 function (err) { depositTargetDialog.fail(qsTr("Error: %1").arg(err)) })
         }
