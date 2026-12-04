@@ -20,6 +20,8 @@ Item {
     property var publicAccountModel: null
     property var privateAccountModel: null
     property bool transferPending: false
+    // Whether Send first shows the fee review (FeeConfirmDialog).
+    property alias previewFee: previewFeeSwitch.checked
 
     // --- Public API: signals out (match backend: transfer_public, transfer_private, transfer_private_owned, transfer_shielded, transfer_shielded_owned, transfer_deshielded) ---
     signal transferPublicRequested(string fromAccountId, string toAddress, string amount)
@@ -344,10 +346,19 @@ Item {
             }
         }
 
+        // Upstream's fee review (dry run, then the fee to confirm or adjust), on by default.
+        LogosSwitch {
+            id: previewFeeSwitch
+            objectName: "previewFeeSwitch"
+            text: qsTr("Review the fee before sending")
+            checked: true
+        }
+
         LogosButton {
             objectName: "lezSendButton"
             Layout.fillWidth: true
-            text: qsTr("Send")
+            // Off and saying so from the press until there is a result to show.
+            text: root.transferPending ? qsTr("Sending…") : qsTr("Send")
             font.pixelSize: Theme.typography.secondaryText
             enabled: d.sendEnabled
             onClicked: {

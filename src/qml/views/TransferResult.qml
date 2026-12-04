@@ -16,11 +16,13 @@ ColumnLayout {
     property string transferTxHash: ""
     property bool transferResultIsError: false
     property bool transferPending: false
+    property bool transferProving: false
 
     signal viewInExplorerRequested(string txHash)
 
-    // The result the person closed; a new one shows again.
+    // The result the person closed; a new one shows again, even with the same text.
     property string dismissedResult: ""
+    onTransferPendingChanged: if (transferPending) dismissedResult = ""
     readonly property bool hasResult: !root.transferPending && root.transferResult.length > 0
     readonly property bool sent: !root.transferResultIsError && root.transferTxHash.length > 0
 
@@ -42,7 +44,7 @@ ColumnLayout {
         }
         LogosText {
             Layout.fillWidth: true
-            text: qsTr("Generating proof, please wait…")
+            text: root.transferProving ? qsTr("Generating proof, please wait…") : qsTr("Sending…")
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.textSecondary
         }

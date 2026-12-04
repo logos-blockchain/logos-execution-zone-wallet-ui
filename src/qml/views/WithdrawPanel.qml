@@ -203,7 +203,7 @@ ColumnLayout {
     LogosButton {
         objectName: "lezBridgeWithdraw"
         Layout.fillWidth: true
-        text: qsTr("Bridge")
+        text: root.transferPending ? qsTr("Sending…") : qsTr("Bridge")
         font.pixelSize: Theme.typography.secondaryText
         enabled: root.withdrawalsEnabled && d.sendEnabled
         opacity: root.withdrawalsEnabled ? 1 : 0.4
