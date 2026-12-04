@@ -60,15 +60,37 @@ ColumnLayout {
         title: root.sent ? qsTr("Sent") : ""
         // A sent transaction is in no block yet: LEZ makes one about once a minute.
         message: root.sent
-            ? qsTr("Tx %1. It appears in the Explorer in a couple of minutes, once a block includes it.")
-                  .arg(Format.shortenMiddle(root.transferTxHash, 10, 8))
+            ? qsTr("It appears in the Explorer in a couple of minutes, once a block includes it.")
             : root.transferResult
         actions: [
+            // The hash with its copy button right after it, level with the Explorer button.
+            Item {
+                visible: root.sent
+                implicitWidth: hashRow.implicitWidth
+                implicitHeight: viewButton.implicitHeight
+                RowLayout {
+                    id: hashRow
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Theme.spacing.tiny
+                    LogosText {
+                        objectName: "lezTransferResultHash"
+                        text: qsTr("Tx %1").arg(Format.shortenMiddle(root.transferTxHash, 10, 8))
+                        color: Theme.palette.text
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
+                    LogosCopyButton {
+                        objectName: "lezTransferResultCopy"
+                        value: root.transferTxHash
+                    }
+                }
+            },
             LogosCopyButton {
-                objectName: "lezTransferResultCopy"
-                value: root.transferTxHash || root.transferResult
+                objectName: "lezTransferResultCopyError"
+                visible: !root.sent
+                value: root.transferResult
             },
             LogosButton {
+                id: viewButton
                 objectName: "lezViewTxInExplorerButton"
                 visible: root.sent
                 compact: true

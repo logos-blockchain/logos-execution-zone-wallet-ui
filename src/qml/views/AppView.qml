@@ -103,34 +103,45 @@ Item {
         }
 
         // ---- Send ----
-        PageColumn {
+        // Scrolls like Bridge: with Advanced open the form outgrows a laptop screen.
+        LogosScrollView {
+            id: sendScroll
             objectName: "lezPageSend"
-            TransferTypesPanel {
-                id: sendPanel
-                Layout.fillWidth: true
-                // Only its own height: the result notice sits right under the Send button.
-                Layout.fillHeight: false
-                publicAccountModel: root.publicAccountModel
-                privateAccountModel: root.privateAccountModel
-                transferPending: root.transferPending
-                estimateFee: root.estimateFee
-                onTransferPublicRequested: (fromId, toAddress, amount) => root.transferPublicRequested(fromId, toAddress, amount)
-                onTransferPrivateRequested: (fromId, toKeys, amount) => root.transferPrivateRequested(fromId, toKeys, amount)
-                onTransferPrivateOwnedRequested: (fromId, toId, amount) => root.transferPrivateOwnedRequested(fromId, toId, amount)
-                onTransferShieldedRequested: (fromId, toKeys, amount) => root.transferShieldedRequested(fromId, toKeys, amount)
-                onTransferShieldedOwnedRequested: (fromId, toId, amount) => root.transferShieldedOwnedRequested(fromId, toId, amount)
-                onTransferDeshieldedRequested: (fromId, toId, amount) => root.transferDeshieldedRequested(fromId, toId, amount)
+            contentWidth: availableWidth
+            contentHeight: sendColumn.implicitHeight + 2 * Theme.spacing.large
+
+            ColumnLayout {
+                id: sendColumn
+                x: Math.round((sendScroll.availableWidth - width) / 2)
+                y: Theme.spacing.large
+                width: Math.min(560, sendScroll.availableWidth - 2 * Theme.spacing.xlarge)
+                spacing: Theme.spacing.medium
+
+                TransferTypesPanel {
+                    id: sendPanel
+                    Layout.fillWidth: true
+                    publicAccountModel: root.publicAccountModel
+                    privateAccountModel: root.privateAccountModel
+                    transferPending: root.transferPending
+                    estimateFee: root.estimateFee
+                    lastSendSucceeded: !root.transferResultIsError && root.transferResult.length > 0
+                    onTransferPublicRequested: (fromId, toAddress, amount) => root.transferPublicRequested(fromId, toAddress, amount)
+                    onTransferPrivateRequested: (fromId, toKeys, amount) => root.transferPrivateRequested(fromId, toKeys, amount)
+                    onTransferPrivateOwnedRequested: (fromId, toId, amount) => root.transferPrivateOwnedRequested(fromId, toId, amount)
+                    onTransferShieldedRequested: (fromId, toKeys, amount) => root.transferShieldedRequested(fromId, toKeys, amount)
+                    onTransferShieldedOwnedRequested: (fromId, toId, amount) => root.transferShieldedOwnedRequested(fromId, toId, amount)
+                    onTransferDeshieldedRequested: (fromId, toId, amount) => root.transferDeshieldedRequested(fromId, toId, amount)
+                }
+                TransferResult {
+                    Layout.fillWidth: true
+                    transferResult: root.transferResult
+                    transferTxHash: root.transferTxHash
+                    transferResultIsError: root.transferResultIsError
+                    transferPending: root.transferPending
+                    transferProving: root.transferProving
+                    onViewInExplorerRequested: (h) => root.viewTxInExplorerRequested(h)
+                }
             }
-            TransferResult {
-                Layout.fillWidth: true
-                transferResult: root.transferResult
-                transferTxHash: root.transferTxHash
-                transferResultIsError: root.transferResultIsError
-                transferPending: root.transferPending
-                transferProving: root.transferProving
-                onViewInExplorerRequested: (h) => root.viewTxInExplorerRequested(h)
-            }
-            Item { Layout.fillHeight: true }
         }
 
         // ---- Bridge ----

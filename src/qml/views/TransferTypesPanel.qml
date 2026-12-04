@@ -26,6 +26,8 @@ Item {
     // Runs a dry run: (slot, args, feeParamsJson, onResult({ok, report, error})). Set by the
     // app; without it the form shows no estimate and Send works as before.
     property var estimateFee: null
+    // The last send's outcome (AppView's transfer result): a sent transfer clears the amount.
+    property bool lastSendSucceeded: false
     // The fee choice as fee params for the send, "" for the wallet's defaults (Market).
     readonly property string feeParams: d.feeParamsJson()
 
@@ -94,6 +96,7 @@ Item {
         property bool estimating: false
         property bool refreshing: false   // a background update; the shown fee stays
         property bool showAdvanced: false
+        property bool awaitingResult: false   // this form sent, and the result isn't in yet
         property string estimateError: ""
         // The wallet's error code when the estimate failed: 12 insufficient funds, 21 can't
         // cover the fee, 26 would revert. Those stop Send; anything else (a network hiccup)
@@ -223,7 +226,19 @@ Item {
     Connections { target: transferTypeBar; function onCurrentIndexChanged() { root.scheduleEstimate() } }
     Connections { target: fromCombo; function onCurrentValueChanged() { root.scheduleEstimate() } }
     Connections { target: d; function onOwnToChanged() { root.scheduleEstimate() } function onTierChanged() { root.scheduleEstimate() } }
-    onTransferPendingChanged: if (!transferPending) scheduleEstimate()
+    onTransferPendingChanged: {
+        if (transferPending) return
+        // The result is applied right after the pending flag drops: read it once it's in.
+        if (d.awaitingResult) Qt.callLater(root.finishSend)
+        scheduleEstimate()
+    }
+
+    // After a send from this form: a sent transfer clears the amount, so the next one starts
+    // fresh; a failed one keeps it, to fix and retry.
+    function finishSend() {
+        d.awaitingResult = false
+        if (root.lastSendSucceeded) amountField.text = ""
+    }
 
     // quiet: a refresh of a fee already shown (the timer, the refresh button): the numbers
     // stay up and Send stays usable until the new ones arrive.
@@ -739,6 +754,7 @@ Item {
             onClicked: {
                 var req = d.currentRequest()
                 if (!req) return
+                d.awaitingResult = true
                 var fromId = req.args[0]
                 var to = req.args[1]
                 var amount = req.args[2]
