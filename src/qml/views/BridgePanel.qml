@@ -9,7 +9,7 @@ import "../controls"
 
 // Bridge: the two directions between LEZ and the Logos Blockchain (L1), picked like Send's
 // transfer types. LEZ → L1 is made here; L1 → LEZ is made in the Blockchain app, which that
-// side opens (blockchain.bridge) with the account picked here, or walks through by hand.
+// side opens (blockchain.bridge) with the account picked here.
 ColumnLayout {
     id: root
 
