@@ -17,13 +17,16 @@ ColumnLayout {
     property bool transferResultIsError: false
     property bool transferPending: false
     property bool transferProving: false
+    // False on a form the transfer wasn't made from: then this shows nothing.
+    property bool fromHere: true
 
     signal viewInExplorerRequested(string txHash)
 
     // The result the person closed; a new one shows again, even with the same text.
     property string dismissedResult: ""
-    onTransferPendingChanged: if (transferPending) dismissedResult = ""
-    readonly property bool hasResult: !root.transferPending && root.transferResult.length > 0
+    readonly property bool pendingHere: root.fromHere && root.transferPending
+    onPendingHereChanged: if (pendingHere) dismissedResult = ""
+    readonly property bool hasResult: root.fromHere && !root.transferPending && root.transferResult.length > 0
     readonly property bool sent: !root.transferResultIsError && root.transferTxHash.length > 0
 
     // A layout inside a layout fills the height by default: this one takes only its own,
@@ -34,13 +37,13 @@ ColumnLayout {
 
     RowLayout {
         Layout.fillWidth: true
-        visible: root.transferPending
+        visible: root.pendingHere
         spacing: Theme.spacing.small
 
         LogosSpinner {
             Layout.preferredWidth: 20
             Layout.preferredHeight: 20
-            running: root.transferPending
+            running: root.pendingHere
         }
         LogosText {
             Layout.fillWidth: true

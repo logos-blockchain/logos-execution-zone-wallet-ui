@@ -22,6 +22,8 @@ ColumnLayout {
     property string networkName: ""
     property bool transferPending: false
     property int labelPixelSize: 14
+    // Which direction is open, so a result shows only under the one that sent it.
+    readonly property string formKey: "bridge:" + directionBar.currentIndex
 
     // --- Public API: signals out ---
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
