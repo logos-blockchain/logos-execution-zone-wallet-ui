@@ -58,4 +58,15 @@ ColumnLayout {
             onClicked: root.viewInExplorerRequested(root.transferTxHash)
         }
     }
+
+    // A sent transaction is in no block yet: LEZ makes one about once a minute.
+    LogosText {
+        objectName: "lezTxExplorerDelayHint"
+        Layout.fillWidth: true
+        visible: !root.transferPending && !root.transferResultIsError && root.transferTxHash.length > 0
+        text: qsTr("It appears in the Explorer in a couple of minutes, once a block includes it.")
+        wrapMode: Text.WordWrap
+        font.pixelSize: Theme.typography.secondaryText
+        color: Theme.palette.textTertiary
+    }
 }
