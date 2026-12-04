@@ -108,10 +108,10 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredHeight: 240
         radius: Theme.spacing.radiusLarge
-        color: Theme.palette.backgroundElevated
+        color: Theme.palette.backgroundInset
         border.width: 1
         border.color: editor.activeFocus ? Theme.palette.borderInteractive
-                                         : Theme.palette.borderSecondary
+                                         : Theme.palette.borderSubtle
         clip: true
 
         TextArea {

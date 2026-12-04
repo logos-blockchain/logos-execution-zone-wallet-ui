@@ -71,28 +71,15 @@ Item {
                 width: blockList.width
                 height: loadMore.visible ? loadMore.implicitHeight + Theme.spacing.large : 0
 
-                Rectangle {
+                LogosButton {
                     id: loadMore
+                    objectName: "lezExplorerLoadMore"
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.top: parent.top
                     anchors.topMargin: Theme.spacing.medium
                     visible: blockList.count > 0
-                    implicitHeight: 36
-                    implicitWidth: 140
-                    radius: Theme.spacing.radiusMedium
-                    color: moreHover.hovered ? Theme.palette.backgroundSecondary : Theme.palette.backgroundElevated
-                    border.width: 1
-                    border.color: Theme.palette.borderSecondary
-
-                    HoverHandler { id: moreHover }
-                    TapHandler { onTapped: if (page.backend) page.backend.loadMoreBlocks() }
-
-                    LogosText {
-                        anchors.centerIn: parent
-                        text: "Load more"
-                        color: Theme.palette.textSecondary
-                        font.pixelSize: Theme.typography.secondaryText
-                    }
+                    text: qsTr("Load more")
+                    onClicked: if (page.backend) page.backend.loadMoreBlocks()
                 }
             }
 

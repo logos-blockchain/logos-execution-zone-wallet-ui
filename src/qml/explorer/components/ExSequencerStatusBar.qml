@@ -23,6 +23,9 @@ RowLayout {
 
     objectName: "explorerSequencerStatus"
     Layout.fillWidth: true
+    // Up to date needs no bar: the EXPLORER pill in the header says so. It shows while
+    // catching up, starting, or when something is wrong.
+    visible: !(root.syncState === "CaughtUp" && !root.failed)
     spacing: Theme.spacing.medium
 
     readonly property string heightText: root.chainHeight > 0 ? root.chainHeight : "—"
@@ -64,6 +67,8 @@ RowLayout {
                 : LogosNotice.Info
         title: root.nodeUnreachable ? qsTr("Can't reach the blockchain node") : ""
         message: root.statusLine()
+        // The app's greys, not the notice's blue-black.
+        Component.onCompleted: backgroundItem.color = Theme.palette.backgroundSecondary
     }
 
     LogosButton {

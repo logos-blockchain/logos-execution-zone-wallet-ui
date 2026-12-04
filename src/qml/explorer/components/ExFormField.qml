@@ -23,11 +23,11 @@ ColumnLayout {
         Layout.fillWidth: true
         implicitHeight: 38
         radius: Theme.spacing.radiusMedium
-        color: Theme.palette.backgroundElevated
+        color: Theme.palette.backgroundInset
         border.width: 1
         border.color: field.errorText !== "" ? Theme.palette.error
                     : input.activeFocus ? Theme.palette.borderInteractive
-                                        : Theme.palette.borderSecondary
+                                        : Theme.palette.borderSubtle
 
         TextField {
             id: input
