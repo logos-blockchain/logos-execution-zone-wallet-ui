@@ -6,8 +6,8 @@ import Logos.Controls
 
 import "../Format.js" as Format
 
-// Under Send and Bridge: the proof while it is made, then the outcome as a notice right
-// under the button, with the sent transaction one click away in the Explorer. ✕ hides it
+// Under Send and Bridge: the outcome as a notice right under the button (the button itself
+// says Sending… or Generating proof while it runs), with the sent transaction one click away in the Explorer. ✕ hides it
 // until the next result.
 ColumnLayout {
     id: root
@@ -25,19 +25,7 @@ ColumnLayout {
     // The result the person closed; a new one shows again, even with the same text.
     property string dismissedResult: ""
     readonly property bool pendingHere: root.fromHere && root.transferPending
-    onPendingHereChanged: if (pendingHere) { dismissedResult = ""; elapsed = 0 }
-    // Seconds since the send started, so a proof that takes minutes visibly moves.
-    property int elapsed: 0
-    Timer {
-        interval: 1000
-        repeat: true
-        running: root.pendingHere
-        onTriggered: root.elapsed += 1
-    }
-    function clock(sec) {
-        var m = Math.floor(sec / 60), s = sec % 60
-        return m + ":" + (s < 10 ? "0" : "") + s
-    }
+    onPendingHereChanged: if (pendingHere) dismissedResult = ""
     readonly property bool hasResult: root.fromHere && !root.transferPending && root.transferResult.length > 0
     readonly property bool sent: !root.transferResultIsError && root.transferTxHash.length > 0
 
@@ -46,26 +34,6 @@ ColumnLayout {
     Layout.fillHeight: false
 
     spacing: Theme.spacing.small
-
-    RowLayout {
-        Layout.fillWidth: true
-        visible: root.pendingHere
-        spacing: Theme.spacing.small
-
-        LogosSpinner {
-            Layout.preferredWidth: 20
-            Layout.preferredHeight: 20
-            running: root.pendingHere
-        }
-        LogosText {
-            Layout.fillWidth: true
-            text: root.transferProving
-                  ? qsTr("Generating proof… %1. It usually takes 3 to 4 minutes.").arg(root.clock(root.elapsed))
-                  : qsTr("Sending…")
-            font.pixelSize: Theme.typography.secondaryText
-            color: Theme.palette.textSecondary
-        }
-    }
 
     LogosNotice {
         id: notice

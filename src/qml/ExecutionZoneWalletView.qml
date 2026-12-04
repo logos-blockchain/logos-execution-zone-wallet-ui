@@ -563,9 +563,12 @@ Rectangle {
         color: Theme.palette.accentOrange
         HoverHandler { id: networkChipHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: root.currentTab = "settings" }
-        ToolTip.visible: networkChipHover.hovered
-        ToolTip.delay: 400
-        ToolTip.text: root.backend ? root.backend.sequencerAddr : ""
+        LogosToolTip {
+            visible: networkChipHover.hovered
+            delay: 400
+            placement: LogosToolTip.Bottom
+            text: root.backend ? root.backend.sequencerAddr : ""
+        }
     }
 
     // A private send's proof keeps lez_core busy for minutes. It doesn't answer the height
@@ -601,12 +604,15 @@ Rectangle {
              : root.walletProving || syncing ? Theme.palette.warning : Theme.palette.success
         HoverHandler { id: walletChipHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: root.currentTab = "balance" }
-        ToolTip.visible: walletChipHover.hovered
-        ToolTip.delay: 400
-        ToolTip.text: problem ? root.syncProblemShown
-                    : root.walletProving ? qsTr("Making the proof for your private send. The wallet syncs again when it's done.")
-                              : qsTr("Scanned block %1 of %2").arg(root.backend ? root.backend.lastSyncedBlock : 0)
-                                                               .arg(root.backend ? root.backend.currentBlockHeight : 0)
+        LogosToolTip {
+            visible: walletChipHover.hovered
+            delay: 400
+            placement: LogosToolTip.Bottom
+            text: problem ? root.syncProblemShown
+                : root.walletProving ? qsTr("Making the proof for your private send. The wallet syncs again when it's done.")
+                : qsTr("Scanned block %1 of %2").arg(root.backend ? root.backend.lastSyncedBlock : 0)
+                                                .arg(root.backend ? root.backend.currentBlockHeight : 0)
+        }
     }
 
     component ExplorerChip: LogosBadge {
@@ -637,10 +643,13 @@ Rectangle {
                 }
             }
         }
-        ToolTip.visible: explorerChipHover.hovered
-        ToolTip.delay: 400
-        ToolTip.text: offline ? qsTr("The Blockchain node isn't answering. Click for help.")
-                              : qsTr("The Explorer reads the chain through your Blockchain node.")
+        LogosToolTip {
+            visible: explorerChipHover.hovered
+            delay: 400
+            placement: LogosToolTip.Bottom
+            text: offline ? qsTr("The Blockchain node isn't answering. Click for help.")
+                          : qsTr("The Explorer reads the chain through your Blockchain node.")
+        }
     }
 
     // The three chips in a row beside the title, or wrapping under it on a narrow window.

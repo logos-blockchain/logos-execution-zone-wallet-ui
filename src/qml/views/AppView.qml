@@ -130,6 +130,7 @@ Item {
                     publicAccountModel: root.publicAccountModel
                     privateAccountModel: root.privateAccountModel
                     transferPending: root.transferPending
+                    transferProving: root.transferProving
                     estimateFee: root.estimateFee
                     lastSendSucceeded: root.resultOrigin.indexOf("send:") === 0
                         && !root.transferResultIsError && root.transferResult.length > 0
