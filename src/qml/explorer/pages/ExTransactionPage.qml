@@ -15,6 +15,21 @@ Item {
     property var tx: ({})
     property bool loaded: false
     readonly property string txType: tx.type || ""
+    readonly property bool found: Object.keys(page.tx).length > 0
+
+    // A transaction just sent ("View in explorer" right after Send) is in no block yet: LEZ
+    // makes one about once a minute. Ask again every 5 s for 3 minutes, so it shows up
+    // without a manual retry.
+    property int tries: 0
+    readonly property int maxTries: 36
+    readonly property bool waitingForBlock: page.loaded && !page.found && page.tries < page.maxTries
+
+    Timer {
+        interval: 5000
+        repeat: true
+        running: page.waitingForBlock
+        onTriggered: { page.tries++; page.fetch() }
+    }
 
     Component.onCompleted: page.fetch()
 
@@ -37,16 +52,21 @@ Item {
                 color: Theme.palette.textMuted
                 font.pixelSize: Theme.typography.secondaryText
             }
+            // The Explorer can't tell a transaction no block has included yet from one that
+            // doesn't exist, so it says both; it keeps asking (see the Timer above).
             LogosText {
-                visible: page.loaded && Object.keys(page.tx).length === 0
-                text: "Transaction not found."
+                objectName: "explorerTxNotFound"
+                Layout.fillWidth: true
+                visible: page.loaded && !page.found
+                text: "Not in a block yet, or doesn't exist. Try again in a couple of minutes."
+                wrapMode: Text.WordWrap
                 color: Theme.palette.textMuted
                 font.pixelSize: Theme.typography.secondaryText
             }
 
             ExCard {
                 Layout.fillWidth: true
-                visible: page.loaded && Object.keys(page.tx).length > 0
+                visible: page.loaded && page.found
 
                 ExInfoRow { label: "Hash"; value: page.tx.hash || ""; mono: true; copyable: true }
                 RowLayout {
