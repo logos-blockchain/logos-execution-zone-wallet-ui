@@ -8,8 +8,8 @@ import Logos.Controls
 import "../controls"
 
 // Bridge: the two directions between LEZ and the Logos Blockchain (L1), picked like Send's
-// transfer types. LEZ → L1 is a withdrawal made here; L1 → LEZ is a deposit made in the
-// Blockchain app, so that side gives the steps and the values to carry over.
+// transfer types. LEZ → L1 is made here; L1 → LEZ is made in the Blockchain app, which that
+// side opens (blockchain.bridge) with the account picked here, or walks through by hand.
 ColumnLayout {
     id: root
 
@@ -29,7 +29,7 @@ ColumnLayout {
     readonly property var descriptions: [
         qsTr("Bridge from a public account to a Logos Blockchain (L1) account."),
         qsTr("Bridge from the Logos Blockchain (L1) into a public account. It is made "
-             + "in the Blockchain app; here is what it needs.")
+             + "in the Blockchain app, which this opens for you.")
     ]
 
     PillTabBar {

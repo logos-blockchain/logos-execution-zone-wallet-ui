@@ -15,7 +15,8 @@
   ],
   "uses": [
     {"intent": "blockchain.withdraw_target", "cardinality": "single"},
-    {"intent": "basecamp.apps.launch"}
+    {"intent": "basecamp.apps.launch"},
+    {"intent": "blockchain.bridge", "cardinality": "single"}
   ],
   "nix": {
     "packages": {

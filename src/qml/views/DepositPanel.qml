@@ -9,9 +9,10 @@ import "../Base58.js" as Base58
 import "../Format.js" as Format
 import "../Units.js" as Units
 
-// L1 → LEZ. A deposit is made in the Blockchain app (Wallet → Channel Deposit), not here, so
-// this walks through that app's form one action at a time, in its order and its words, and
-// hands over the two values it needs.
+// L1 → LEZ. The bridge is made in the Blockchain app, not here. A Blockchain app that provides
+// blockchain.bridge opens on its Bridge page with the account picked here as the recipient: one
+// button. An older one can't, so the steps by hand (its Channel Deposit form, one action at a
+// time, in its order and its words, with the two values it needs) stay below, folded.
 //
 // The Blockchain app has no recipient field. The recipient travels in the deposit's
 // metadata, which LEZ reads as borsh DepositMetadata { recipient: Identified(Key(key)) }:
@@ -34,6 +35,44 @@ ColumnLayout {
     readonly property string metadata: publicKeyHex.length === 64
                                        ? Base58.encode("010000" + publicKeyHex) : ""
     readonly property bool onTestnet: networkName === "Testnet"
+
+    // The steps by hand, folded unless asked for or the Blockchain app can't take the request.
+    property bool manualOpen: false
+    property string bridgeNote: ""
+    property bool bridgeNoteIsError: false
+
+    function bridgeInBlockchainApp() {
+        root.bridgeNote = ""
+        if (typeof logos === "undefined" || typeof logos.request !== "function") {
+            root.bridgeNote = qsTr("This Basecamp can't ask other apps. Bridge by hand below.")
+            root.bridgeNoteIsError = true
+            root.manualOpen = true
+            return
+        }
+        const accountHex = String(accountPicker.currentValue || "")
+        // The same answer this wallet gives to lez.deposit_target, so the Blockchain app
+        // reads one shape whichever side starts.
+        logos.request("blockchain.bridge", {
+            account_id: Base58.encode(accountHex),
+            account_id_hex: accountHex,
+            key_commitment_hex: root.publicKeyHex,
+            deposit_code: root.metadata,
+            channel_id: root.channelId,
+            sequencer: root.walletBackend ? String(root.walletBackend.sequencerAddr || "") : ""
+        }, function (res) {
+            if (res && res.ok) {
+                root.bridgeNote = qsTr("Opened in the Blockchain app: choose the amount there and confirm.")
+                root.bridgeNoteIsError = false
+            } else if (res && res.error === "cancelled") {
+                root.bridgeNote = qsTr("Cancelled.")
+                root.bridgeNoteIsError = false
+            } else {
+                root.bridgeNote = qsTr("Your Blockchain app can't take a bridge request yet. Bridge by hand below.")
+                root.bridgeNoteIsError = true
+                root.manualOpen = true
+            }
+        })
+    }
 
     function loadKey() {
         root.publicKeyHex = ""
@@ -113,12 +152,12 @@ ColumnLayout {
 
 
     FieldBlock {
-        label: qsTr("In this wallet")
+        label: qsTr("Bridge")
         labelPixelSize: root.labelPixelSize
 
         Action {
             number: 1
-            text: qsTr("Choose the account to receive the deposit.")
+            text: qsTr("Choose the account to receive it.")
             AccountComboBox {
                 id: accountPicker
                 objectName: "lezDepositAccount"
@@ -127,14 +166,50 @@ ColumnLayout {
                 onCurrentValueChanged: root.loadKey()
             }
             Hint {
-                text: qsTr("Deposits arrive public. To make them private, shield them "
+                text: qsTr("Bridged tokens arrive public. To make them private, shield them "
                            + "afterwards on Send.")
+            }
+        }
+        Action {
+            number: 2
+            text: qsTr("Bridge from the Blockchain app: it opens with this account as the recipient.")
+            LogosButton {
+                objectName: "lezBridgeInBlockchainApp"
+                Layout.fillWidth: true
+                text: qsTr("Bridge in Blockchain app")
+                variant: LogosButton.Variant.Primary
+                enabled: root.metadata.length > 0 && root.channelId.length > 0
+                onClicked: root.bridgeInBlockchainApp()
+            }
+            Hint {
+                objectName: "lezBridgeNote"
+                visible: root.bridgeNote.length > 0
+                color: root.bridgeNoteIsError ? Theme.palette.warning : Theme.palette.textSecondary
+                text: root.bridgeNote
+            }
+            Hint {
+                visible: !root.onTestnet
+                color: Theme.palette.warning
+                text: qsTr("This wallet is on %1: the node must be on the %1 Logos "
+                           + "Blockchain, or the bridge won't reach it.")
+                      .arg(root.networkName.length ? root.networkName : qsTr("another network"))
             }
         }
     }
 
+    // An older Blockchain app has no Bridge page: its Channel Deposit form, by hand.
+    LogosButton {
+        objectName: "lezBridgeByHandToggle"
+        Layout.alignment: Qt.AlignLeft
+        variant: LogosButton.Variant.Secondary
+        text: root.manualOpen ? qsTr("Hide the steps by hand")
+                              : qsTr("Using an older Blockchain app? Bridge by hand")
+        onClicked: root.manualOpen = !root.manualOpen
+    }
+
     FieldBlock {
-        label: qsTr("In the Blockchain app")
+        visible: root.manualOpen
+        label: qsTr("By hand, in the Blockchain app")
         labelPixelSize: root.labelPixelSize
 
         Action {
@@ -197,9 +272,9 @@ ColumnLayout {
         labelPixelSize: root.labelPixelSize
 
         Action {
-            number: 10
-            text: qsTr("Wait for it to arrive: about 10 hours. A deposit is credited only "
-                           + "once it is final on the Logos Blockchain.")
+            number: root.manualOpen ? 10 : 3
+            text: qsTr("Wait for it to arrive: about 10 hours. Bridged tokens are credited only "
+                           + "once they are final on the Logos Blockchain.")
             RowLayout {
                 spacing: 4
                 LogosText {
