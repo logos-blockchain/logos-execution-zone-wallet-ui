@@ -94,8 +94,11 @@ ItemDelegate {
                 iconSource: LogosIcons.search
                 iconColor: Theme.palette.textTertiary
                 visible: model.isPublic ?? false
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("View in explorer")
+                LogosToolTip {
+                    visible: parent.hovered
+                    delay: 400
+                    text: qsTr("View in explorer")
+                }
                 onClicked: root.viewInExplorerRequested(Base58.encode(model.accountId ?? ""))
             }
 

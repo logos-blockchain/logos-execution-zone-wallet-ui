@@ -20,6 +20,19 @@ Item {
     property var publicAccountModel: null
     property var privateAccountModel: null
     property bool transferPending: false
+    // A private send makes a proof first, for minutes: the button says so and counts the time.
+    property bool transferProving: false
+    property int pendingSeconds: 0
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.transferPending
+        onTriggered: root.pendingSeconds += 1
+    }
+    function clock(sec) {
+        var m = Math.floor(sec / 60), s = sec % 60
+        return m + ":" + (s < 10 ? "0" : "") + s
+    }
     // The fee is on the form (estimated, refreshed, editable under Advanced), so Send sends
     // without the confirm dialog.
     readonly property bool previewFee: false
@@ -238,7 +251,7 @@ Item {
     Connections { target: fromCombo; function onCurrentValueChanged() { root.scheduleEstimate() } }
     Connections { target: d; function onOwnToChanged() { root.scheduleEstimate() } function onTierChanged() { root.scheduleEstimate() } }
     onTransferPendingChanged: {
-        if (transferPending) return
+        if (transferPending) { pendingSeconds = 0; return }
         // The result is applied right after the pending flag drops: read it once it's in.
         if (d.awaitingResult) Qt.callLater(root.finishSend)
         scheduleEstimate()
@@ -778,7 +791,13 @@ Item {
             objectName: "lezSendButton"
             Layout.fillWidth: true
             // Off and saying so from the press until there is a result to show.
-            text: root.transferPending ? qsTr("Sending…") : qsTr("Send")
+            text: !root.transferPending ? qsTr("Send")
+                  : root.transferProving
+                    // Shorter on a narrow window, so the clock isn't cut off.
+                    ? (width < 420 ? qsTr("Generating proof… %1 (3 to 4 min)")
+                                   : qsTr("Generating proof… %1. It usually takes 3 to 4 minutes."))
+                      .arg(root.clock(root.pendingSeconds))
+                    : qsTr("Sending…")
             font.pixelSize: Theme.typography.secondaryText
             // Off until the fee is calculated, and while it shows a problem.
             enabled: d.sendEnabled && d.feeReady && !d.blocked
