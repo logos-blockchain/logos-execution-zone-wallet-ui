@@ -512,6 +512,21 @@ QString LEZWalletBackend::transferPublic(QString fromHex, QString toHex, QString
     return m_logos->lez_core.transfer_public(fromHex, toHex, amountHex, feeParamsJson, dryRun);
 }
 
+namespace {
+// Marks lez_core busy for the Explorer while a send makes its proof (not for a dry run,
+// which proves nothing), so its polls don't read the silence as "sequencer not running".
+class LezBusyGuard {
+public:
+    LezBusyGuard(ExplorerService* explorer, bool proving) : m_explorer(proving ? explorer : nullptr)
+    {
+        if (m_explorer) m_explorer->setLezBusy(true);
+    }
+    ~LezBusyGuard() { if (m_explorer) m_explorer->setLezBusy(false); }
+private:
+    ExplorerService* m_explorer;
+};
+} // namespace
+
 QString LEZWalletBackend::transferPrivate(QString fromHex, QString toHex, QString amountStr, QString feeParamsJson, bool dryRun)
 {
     const QString amountHex = amountToLe16Hex(amountStr);
@@ -525,6 +540,7 @@ QString LEZWalletBackend::transferPrivate(QString fromHex, QString toHex, QStrin
             keysPayload = resolved;
     }
 
+    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_private",
         QVariantList{fromHex.trimmed(), keysPayload, amountHex, feeParamsJson, dryRun},
@@ -535,6 +551,7 @@ QString LEZWalletBackend::transferPrivateOwned(QString fromHex, QString toHex, Q
 {
     const QString amountHex = amountToLe16Hex(amountStr);
     if (amountHex.isEmpty()) return QStringLiteral("Error: Invalid amount.");
+    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_private_owned",
         QVariantList{fromHex.trimmed(), toHex.trimmed(), amountHex, feeParamsJson, dryRun},
@@ -554,6 +571,7 @@ QString LEZWalletBackend::transferShielded(QString fromHex, QString toKeysJson, 
             keysPayload = resolved;
     }
 
+    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_shielded",
         QVariantList{fromHex.trimmed(), keysPayload, amountHex, feeParamsJson, dryRun},
@@ -564,6 +582,7 @@ QString LEZWalletBackend::transferShieldedOwned(QString fromHex, QString toHex, 
 {
     const QString amountHex = amountToLe16Hex(amountStr);
     if (amountHex.isEmpty()) return QStringLiteral("Error: Invalid amount.");
+    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_shielded_owned",
         QVariantList{fromHex.trimmed(), toHex.trimmed(), amountHex, feeParamsJson, dryRun},
@@ -574,6 +593,7 @@ QString LEZWalletBackend::transferDeshielded(QString fromHex, QString toHex, QSt
 {
     const QString amountHex = amountToLe16Hex(amountStr);
     if (amountHex.isEmpty()) return QStringLiteral("Error: Invalid amount.");
+    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_deshielded",
         QVariantList{fromHex.trimmed(), toHex.trimmed(), amountHex, feeParamsJson, dryRun},
