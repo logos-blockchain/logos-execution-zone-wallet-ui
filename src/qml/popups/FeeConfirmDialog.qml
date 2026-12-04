@@ -43,7 +43,9 @@ LogosDialog {
     property string simulatedParams: ""
     readonly property bool reportIsCurrent: report !== null && feeParamsJson() === simulatedParams
 
-    function reset() {
+    // Not reset(): a Dialog already has a reset() signal, and Qt refuses the override, so
+    // the previous review's report and overrides stayed.
+    function resetFields() {
         report = null
         simulatedParams = ""
         errorText = ""

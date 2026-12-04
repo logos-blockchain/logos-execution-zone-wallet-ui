@@ -23,6 +23,10 @@ Item {
     property string transferTxHash: ""
     property bool transferResultIsError: false
     property bool transferPending: false
+    // A private send makes a proof first: the pending line says so.
+    property bool transferProving: false
+    // The send flow asks this before a send: review the fee first (the Send tab's switch).
+    readonly property bool previewFee: sendPanel.previewFee
     property int lastSyncedBlock: 0
     property int currentBlockHeight: 0
     property string sequencerAddr: ""
@@ -118,6 +122,7 @@ Item {
                 transferTxHash: root.transferTxHash
                 transferResultIsError: root.transferResultIsError
                 transferPending: root.transferPending
+                transferProving: root.transferProving
                 onViewInExplorerRequested: (h) => root.viewTxInExplorerRequested(h)
             }
             Item { Layout.fillHeight: true }
@@ -155,6 +160,7 @@ Item {
                     transferTxHash: root.transferTxHash
                     transferResultIsError: root.transferResultIsError
                     transferPending: root.transferPending
+                    transferProving: root.transferProving
                     onViewInExplorerRequested: (h) => root.viewTxInExplorerRequested(h)
                 }
             }

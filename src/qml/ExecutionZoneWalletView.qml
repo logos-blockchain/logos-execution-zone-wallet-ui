@@ -184,7 +184,7 @@ Rectangle {
                 send("")
                 return
             }
-            feeDialog.reset()
+            feeDialog.resetFields()
             feeDialog.gasLimitEditable = !generatesProof
             feeDialog.open()
             simulate("")
@@ -217,7 +217,10 @@ Rectangle {
 
         function send(feeParamsJson) {
             feeDialog.close()
-            dashboard.transferPending = proves
+            // Pending for every send, so the button is off and the page says so until the
+            // result: a public send makes no proof but still takes a few seconds.
+            dashboard.transferPending = true
+            dashboard.transferProving = proves
             call(feeParamsJson, false, function(raw) {
                 dashboard.transferPending = false
                 ffiErrors.applyTransferResult(dashboard, raw)

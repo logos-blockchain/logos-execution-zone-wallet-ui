@@ -16,9 +16,8 @@ Rectangle {
     property string transferTxHash: ""
     property bool transferResultIsError: false
     property bool transferPending: false
-    property string depositCode: ""
-    property string depositChannelId: ""
-    property bool depositLoading: false
+    // A private send makes a proof first: the pending line says so.
+    property bool transferProving: false
     property alias previewFee: transferPanel.previewFee
     property int lastSyncedBlock: 0
     property int currentBlockHeight: 0
