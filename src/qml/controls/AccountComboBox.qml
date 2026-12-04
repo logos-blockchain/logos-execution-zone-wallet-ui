@@ -69,9 +69,6 @@ LogosComboBox {
         required property int index
         required property var model
         width: root.popupItem ? root.popupItem.availableWidth : root.width
-        // The account list sits in a padded panel; a popup row needs its own inset.
-        leftPadding: Theme.spacing.medium
-        rightPadding: Theme.spacing.medium
         highlighted: root.highlightedIndex === index
         hoverEnabled: true
         leftPadding: Theme.spacing.medium
