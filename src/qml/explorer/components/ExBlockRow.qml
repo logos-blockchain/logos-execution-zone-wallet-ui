@@ -13,9 +13,9 @@ Rectangle {
 
     height: layout.implicitHeight + Theme.spacing.medium * 2
     radius: Theme.spacing.radiusMedium
-    color: hover.hovered ? Theme.palette.backgroundSecondary : "transparent"
+    color: hover.hovered ? Theme.palette.backgroundTertiary : Theme.palette.backgroundSecondary
     border.width: 1
-    border.color: hover.hovered ? Theme.palette.borderInteractive : Theme.palette.borderSecondary
+    border.color: hover.hovered ? Theme.palette.borderInteractive : Theme.palette.borderSubtle
 
     HoverHandler { id: hover }
     TapHandler { onTapped: root.clicked() }

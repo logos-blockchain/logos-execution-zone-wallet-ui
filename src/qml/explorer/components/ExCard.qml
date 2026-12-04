@@ -14,8 +14,8 @@ Rectangle {
     implicitHeight: inner.implicitHeight + padding * 2
     implicitWidth: inner.implicitWidth + padding * 2
 
-    color: Theme.palette.backgroundElevated
-    border.color: Theme.palette.borderSecondary
+    color: Theme.palette.backgroundSecondary
+    border.color: Theme.palette.borderSubtle
     border.width: 1
     radius: Theme.spacing.radiusLarge
 

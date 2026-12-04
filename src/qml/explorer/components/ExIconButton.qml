@@ -18,9 +18,9 @@ Rectangle {
     implicitHeight: size
     radius: Theme.spacing.radiusMedium
     opacity: root.enabled ? 1.0 : 0.4
-    color: hover.hovered && root.enabled ? Theme.palette.backgroundSecondary : Theme.palette.backgroundElevated
+    color: hover.hovered && root.enabled ? Theme.palette.backgroundButton : Theme.palette.backgroundSecondary
     border.width: 1
-    border.color: Theme.palette.borderSecondary
+    border.color: Theme.palette.borderSubtle
 
     Accessible.role: Accessible.Button
     Accessible.name: root.text

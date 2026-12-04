@@ -5,5 +5,5 @@ import Logos.Theme
 ExBadge {
     property string type: "Public"
     text: type === "PrivacyPreserving" ? "Privacy-Preserving" : type
-    accent: type === "PrivacyPreserving" ? Theme.palette.primary : Theme.palette.info
+    accent: type === "PrivacyPreserving" ? Theme.palette.primary : Theme.palette.textSecondary
 }

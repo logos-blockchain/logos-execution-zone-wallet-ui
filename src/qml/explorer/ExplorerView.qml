@@ -42,8 +42,7 @@ Rectangle {
         // Asked again for the page already shown (View in explorer pressed twice): load it
         // afresh, so a transaction that wasn't in a block a minute ago is looked up again.
         if (root.sameDescriptor(current, desc)) {
-            pageLoader.source = "";
-            root.render();
+            root.reload();
             return;
         }
         var h = root.history.slice(0, root.histIndex + 1);
@@ -60,6 +59,54 @@ Rectangle {
         root.navigateTo({ type: "search", param: results, query: query });
     }
     function goHome() { root.navigateTo({ type: "home" }); }
+    // Load the page shown again, as a browser's reload: a block or transaction that wasn't
+    // there a minute ago is looked up afresh. Search results run their query again in place.
+    function reload() {
+        if (root.histIndex < 0)
+            return;
+        var d = root.history[root.histIndex];
+        if (d.type === "search") {
+            root.search(d.query, true);
+            return;
+        }
+        pageLoader.source = "";
+        root.render();
+    }
+    // One hit opens it; several, or none, show the results page. `inPlace` replaces the
+    // results shown (reload) instead of adding a step to the history.
+    function search(query, inPlace) {
+        if (!root.walletBackend || !query || query.trim().length === 0)
+            return;
+        function show(results) {
+            if (inPlace) {
+                var h = root.history.slice();
+                h[root.histIndex] = { type: "search", param: results, query: query };
+                root.history = h;
+                pageLoader.source = "";
+                root.render();
+            } else {
+                root.showSearchResults(results, query);
+            }
+        }
+        logos.watch(root.backend.search(query), function (results) {
+            var blocks = results && results.blocks ? results.blocks : [];
+            var txs = results && results.transactions ? results.transactions : [];
+            var accts = results && results.accounts ? results.accounts : [];
+            var total = blocks.length + txs.length + accts.length;
+            if (total === 1 && !inPlace) {
+                if (blocks.length === 1)
+                    root.navigateBlock(blocks[0].blockId);
+                else if (txs.length === 1)
+                    root.navigateTx(txs[0].hash);
+                else
+                    root.navigateAccount(accts[0].accountId);
+            } else {
+                show(results);
+            }
+        }, function (err) {
+            show({ blocks: [], transactions: [], accounts: [] });
+        });
+    }
     function goBack() { if (root.histIndex > 0) { root.histIndex--; root.render(); } }
     function goForward() { if (root.histIndex < root.history.length - 1) { root.histIndex++; root.render(); } }
 
@@ -129,13 +176,29 @@ Rectangle {
         anchors.margins: Theme.spacing.large
         spacing: Theme.spacing.medium
 
-        ExNavigationBar {
-            id: navBar
+        // Back / forward / refresh / home, then search on the same row; search takes its own
+        // row when the window is too narrow for both.
+        GridLayout {
             Layout.fillWidth: true
-            onBackClicked: root.goBack()
-            onForwardClicked: root.goForward()
-            onHomeClicked: root.goHome()
-            onSettingsClicked: root.navigateSettings()
+            columns: width < 600 ? 1 : 2
+            columnSpacing: Theme.spacing.medium
+            rowSpacing: Theme.spacing.small
+
+            ExNavigationBar {
+                id: navBar
+                onBackClicked: root.goBack()
+                onForwardClicked: root.goForward()
+                onRefreshClicked: root.reload()
+                onHomeClicked: root.goHome()
+                onSettingsClicked: root.navigateSettings()
+            }
+
+            ExSearchBar {
+                Layout.fillWidth: true
+                // Only searchable once the sequencer is actually answering.
+                enabled: root.backend.connectionStatus === "Connected"
+                onSearchRequested: function (query) { root.search(query, false); }
+            }
         }
 
         ExSequencerStatusBar {
@@ -146,34 +209,6 @@ Rectangle {
             targetSlot: (root.syncStatus && root.syncStatus.targetSlot) ? root.syncStatus.targetSlot : 0
             nodeUnreachable: root.nodeUnreachable
             onOpenBlockchainAppRequested: root.openBlockchainApp()
-        }
-
-        ExSearchBar {
-            Layout.fillWidth: true
-            // Only searchable once the sequencer is actually answering.
-            enabled: root.backend.connectionStatus === "Connected"
-            onSearchRequested: function (query) {
-                if (!root.walletBackend || query.trim().length === 0)
-                    return;
-                logos.watch(root.backend.search(query), function (results) {
-                    var blocks = results && results.blocks ? results.blocks : [];
-                    var txs = results && results.transactions ? results.transactions : [];
-                    var accts = results && results.accounts ? results.accounts : [];
-                    var total = blocks.length + txs.length + accts.length;
-                    if (total === 1) {
-                        if (blocks.length === 1)
-                            root.navigateBlock(blocks[0].blockId);
-                        else if (txs.length === 1)
-                            root.navigateTx(txs[0].hash);
-                        else
-                            root.navigateAccount(accts[0].accountId);
-                    } else {
-                        root.showSearchResults(results, query);
-                    }
-                }, function (err) {
-                    root.showSearchResults({ blocks: [], transactions: [], accounts: [] }, query);
-                });
-            }
         }
 
         Loader {
