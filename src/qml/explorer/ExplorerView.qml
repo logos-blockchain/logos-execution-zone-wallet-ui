@@ -39,8 +39,13 @@ Rectangle {
     }
     function navigateTo(desc) {
         var current = root.histIndex >= 0 ? root.history[root.histIndex] : null;
-        if (root.sameDescriptor(current, desc))
+        // Asked again for the page already shown (View in explorer pressed twice): load it
+        // afresh, so a transaction that wasn't in a block a minute ago is looked up again.
+        if (root.sameDescriptor(current, desc)) {
+            pageLoader.source = "";
+            root.render();
             return;
+        }
         var h = root.history.slice(0, root.histIndex + 1);
         h.push(desc);
         root.history = h;
