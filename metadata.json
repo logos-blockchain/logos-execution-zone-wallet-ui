@@ -11,10 +11,11 @@
   "view": "qml/ExecutionZoneWalletView.qml",
   "dependencies": [{"name": "lez_core", "version": ">=0.8.0"}],
   "provides": [
-    {"intent": "lez.choose_deposit_account"}
+    {"intent": "lez.deposit_target"}
   ],
   "uses": [
-    {"intent": "blockchain.receive_address", "cardinality": "single"}
+    {"intent": "blockchain.withdraw_target", "cardinality": "single"},
+    {"intent": "basecamp.apps.launch"}
   ],
   "nix": {
     "packages": {

@@ -422,7 +422,7 @@ Rectangle {
         visible: d.isWalletOpen
         text: qsTr("Wallet") + " · " + (problem ? qsTr("Not syncing")
                                         : syncing ? qsTr("Syncing %1%").arg(percent) : qsTr("Synced"))
-        color: problem ? Theme.palette.error : syncing ? Theme.palette.warning : Theme.palette.textSecondary
+        color: problem ? Theme.palette.error : syncing ? Theme.palette.warning : Theme.palette.success
         HoverHandler { id: walletChipHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: root.currentTab = "balance" }
         ToolTip.visible: walletChipHover.hovered
@@ -449,7 +449,7 @@ Rectangle {
                                           : phase === "Stopped" ? qsTr("Not running")
                                           : qsTr("Starting"))
         color: offline || failed ? Theme.palette.error
-             : phase === "CaughtUp" ? Theme.palette.textSecondary : Theme.palette.warning
+             : phase === "CaughtUp" ? Theme.palette.success : Theme.palette.warning
         HoverHandler { id: explorerChipHover; cursorShape: Qt.PointingHandCursor }
         TapHandler {
             onTapped: {
@@ -487,7 +487,11 @@ Rectangle {
         nodeUrl: root.explorerStatus.nodeUrl || ""
         onOpenBlockchainAppRequested: {
             if (typeof logos !== "undefined" && typeof logos.request === "function")
-                logos.request("basecamp.apps.launch", { app: "blockchain_ui" }, function (res) {})
+                // Declared under `uses` in metadata.json: Basecamp refuses an undeclared intent
+                // (not_declared) and the button then does nothing.
+                logos.request("basecamp.apps.launch", { app: "blockchain_ui" }, function (res) {
+                    console.log("[lez] basecamp.apps.launch blockchain_ui:", JSON.stringify(res))
+                })
         }
     }
 
