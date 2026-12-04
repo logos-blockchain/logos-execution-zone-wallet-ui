@@ -57,6 +57,8 @@ Item {
     // From an account's page: its kind's transfer type (Public, or Private for a private
     // account) with the account as "from". The person can still change both.
     function preselect(accountId, isPublic) {
+        // The form is locked to the send in flight; it opens as it is.
+        if (root.transferPending) return
         transferTypeBar.currentIndex = isPublic ? 0 : 1
         // The From list swaps models with the type: pick once it holds the new one.
         Qt.callLater(function () {
@@ -240,6 +242,9 @@ Item {
 
     // Estimate again a moment after the form stops changing.
     function scheduleEstimate() {
+        // During a send the fee shown is the one it pays; a balance refresh mustn't clear it.
+        // Pricing again starts when the send is done (onTransferPendingChanged).
+        if (root.transferPending) return
         d.estimate = null
         d.estimateError = ""
         d.estimateCode = 0
@@ -368,10 +373,12 @@ Item {
             spacing: Theme.spacing.small
             currentIndex: 0
 
-            PillTabButton { text: qsTr("Public") }
-            PillTabButton { text: qsTr("Private") }
-            PillTabButton { text: qsTr("Shielded") }
-            PillTabButton { text: qsTr("Deshielded") }
+            // While a send runs, the other types are greyed out and can't be picked: the form
+            // stays on the send in flight (lez_core is busy with it and couldn't price another).
+            PillTabButton { text: qsTr("Public"); enabled: !root.transferPending || transferTypeBar.currentIndex === 0 }
+            PillTabButton { text: qsTr("Private"); enabled: !root.transferPending || transferTypeBar.currentIndex === 1 }
+            PillTabButton { text: qsTr("Shielded"); enabled: !root.transferPending || transferTypeBar.currentIndex === 2 }
+            PillTabButton { text: qsTr("Deshielded"); enabled: !root.transferPending || transferTypeBar.currentIndex === 3 }
         }
 
         // What the chosen type does, so the four read as a lesson as well as a choice.
@@ -388,6 +395,8 @@ Item {
 
         // From: your accounts of the type's sending kind, or an ID typed in when there are none.
         FieldBlock {
+            // Locked to the send in flight while it runs.
+            enabled: !root.transferPending
             label: qsTr("From")
             labelPixelSize: transferTypeBar.font.pixelSize
 
@@ -411,6 +420,8 @@ Item {
         // To: paste someone's address (or keys), or pick one of your own accounts. Either way
         // one recipient, cleared with the round x.
         FieldBlock {
+            // Locked to the send in flight while it runs.
+            enabled: !root.transferPending
             label: qsTr("To")
             labelPixelSize: transferTypeBar.font.pixelSize
 
@@ -535,6 +546,8 @@ Item {
 
         // Amount, with the token named inside the field and what the sender has under it.
         FieldBlock {
+            // Locked to the send in flight while it runs.
+            enabled: !root.transferPending
             label: qsTr("Amount")
             labelPixelSize: transferTypeBar.font.pixelSize
 
@@ -591,6 +604,8 @@ Item {
         // The fee: a choice like the Ethereum wallet's, then what this send costs, estimated by
         // a dry run as the form is filled in, and anything that would stop it.
         FieldBlock {
+            // Locked to the send in flight while it runs.
+            enabled: !root.transferPending
             objectName: "lezSendFeeBlock"
             label: qsTr("Network fee")
             labelPixelSize: transferTypeBar.font.pixelSize
@@ -618,6 +633,7 @@ Item {
                     wrapMode: Text.WordWrap
                     text: d.estimating ? qsTr("Estimating…")
                         : d.feeLepta.length > 0 ? qsTr("≈ %1").arg(Units.format(d.feeLepta))
+                        : root.transferPending ? qsTr("Worked out again once this send is done.")
                         : d.sendEnabled ? "" : qsTr("Shown once To and Amount are filled in.")
                     visible: text.length > 0
                     color: d.feeLepta.length > 0 && !d.estimating && !d.refreshing ? Theme.palette.text
@@ -794,8 +810,10 @@ Item {
             text: !root.transferPending ? qsTr("Send")
                   : root.transferProving
                     // Shorter on a narrow window, so the clock isn't cut off.
-                    ? (width < 420 ? qsTr("Generating proof… %1 (3 to 4 min)")
-                                   : qsTr("Generating proof… %1. It usually takes 3 to 4 minutes."))
+                    // Measured 3:25 and 5:44 on the same machine (2026-12-04): no promise of a
+                    // range, the clock shows it's moving.
+                    ? (width < 420 ? qsTr("Generating proof… %1")
+                                   : qsTr("Generating proof… %1. It can take several minutes."))
                       .arg(root.clock(root.pendingSeconds))
                     : qsTr("Sending…")
             font.pixelSize: Theme.typography.secondaryText

@@ -33,7 +33,8 @@ LogosTabButton {
     readonly property alias badgeItem: badge
 
     activeColor: Theme.palette.text
-    inactiveColor: Theme.palette.textSubtle
+    // Greyed out when it can't be picked (e.g. while a send runs).
+    inactiveColor: enabled ? Theme.palette.textSubtle : Theme.palette.textMuted
 
     leftPadding: Theme.spacing.medium
     rightPadding: Theme.spacing.medium
