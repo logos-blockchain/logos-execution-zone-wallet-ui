@@ -66,51 +66,63 @@ ColumnLayout {
         label: qsTr("To")
         labelPixelSize: root.labelPixelSize
 
-        LogosTextField {
-            id: toField
-            objectName: "lezBridgeTo"
+        // The field and Choose in Blockchain app side by side, as Send's To and My accounts;
+        // stacked when there isn't room for both.
+        GridLayout {
+            id: toRow
             Layout.fillWidth: true
-            rightPadding: clearTo.visible ? clearTo.width + 16 : 12
-            placeholderText: qsTr("Recipient's Logos Blockchain public key (hex)")
-            Component.onCompleted: backgroundItem.color = Theme.palette.backgroundInset
+            columns: width < 380 ? 1 : 2
+            columnSpacing: Theme.spacing.small
+            rowSpacing: Theme.spacing.small
 
-            Rectangle {
-                id: clearTo
-                objectName: "lezBridgeToClear"
-                visible: toField.text.length > 0
-                anchors.right: parent.right
-                anchors.rightMargin: 10
-                anchors.verticalCenter: parent.verticalCenter
-                width: 20; height: 20; radius: 10
-                color: clearHover.hovered ? Theme.palette.backgroundButton : Theme.palette.backgroundTertiary
-                LogosIcon {
-                    anchors.centerIn: parent
-                    width: 10; height: 10
-                    source: LogosIcons.close
-                    color: Theme.palette.text
+            LogosTextField {
+                id: toField
+                objectName: "lezBridgeTo"
+                Layout.fillWidth: true
+                rightPadding: clearTo.visible ? clearTo.width + 16 : 12
+                placeholderText: qsTr("Recipient's Logos Blockchain public key (hex)")
+                Component.onCompleted: backgroundItem.color = Theme.palette.backgroundInset
+
+                Rectangle {
+                    id: clearTo
+                    objectName: "lezBridgeToClear"
+                    visible: toField.text.length > 0
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 20; height: 20; radius: 10
+                    color: clearHover.hovered ? Theme.palette.backgroundButton : Theme.palette.backgroundTertiary
+                    LogosIcon {
+                        anchors.centerIn: parent
+                        width: 10; height: 10
+                        source: LogosIcons.close
+                        color: Theme.palette.text
+                    }
+                    HoverHandler { id: clearHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: toField.text = "" }
                 }
-                HoverHandler { id: clearHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: toField.text = "" }
             }
-        }
 
-        // Ask a Blockchain app for one of the user's own accounts (blockchain.withdraw_target)
-        // instead of pasting a key. Without such an app it says so.
-        LogosButton {
-            objectName: "withdrawChooseAccount"
-            text: qsTr("Choose in Blockchain app")
-            font.pixelSize: Theme.typography.secondaryText
-            onClicked: {
-                chooseNote.text = ""
-                logos.request("blockchain.withdraw_target", {}, function (res) {
-                    const key = res.ok && res.data ? String(res.data.public_key_hex || "").trim() : ""
-                    if (/^[0-9a-fA-F]{64}$/.test(key))
-                        toField.text = key.toLowerCase()
-                    else if (!res.ok && res.error === "unavailable")
-                        chooseNote.text = qsTr("No Blockchain app that can pick an account is installed. Paste the public key instead.")
-                    else if (res.ok)
-                        chooseNote.text = qsTr("The Blockchain app didn't return a public key. Paste it instead.")
-                })
+            // Ask the Blockchain app for one of the user's own accounts
+            // (blockchain.withdraw_target) instead of pasting a key.
+            LogosButton {
+                objectName: "withdrawChooseAccount"
+                Layout.fillWidth: toRow.columns === 1
+                text: qsTr("Choose in Blockchain app")
+                onClicked: {
+                    chooseNote.text = ""
+                    logos.request("blockchain.withdraw_target", {}, function (res) {
+                        const key = res.ok && res.data ? String(res.data.public_key_hex || "").trim() : ""
+                        if (/^[0-9a-fA-F]{64}$/.test(key))
+                            toField.text = key.toLowerCase()
+                        else if (!res.ok && res.error === "unavailable")
+                            chooseNote.text = qsTr("The Blockchain app isn't installed, or this version can't pick an account. Paste the public key instead.")
+                        else if (!res.ok && res.error === "cancelled")
+                            chooseNote.text = ""
+                        else
+                            chooseNote.text = qsTr("The Blockchain app didn't return a public key. Paste it instead.")
+                    })
+                }
             }
         }
 
