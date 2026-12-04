@@ -15,10 +15,11 @@
     "channel_id": "0404040404040404040404040404040404040404040404040404040404040404"
   },
   "provides": [
-    {"intent": "lez.choose_deposit_account"}
+    {"intent": "lez.deposit_target"}
   ],
   "uses": [
-    {"intent": "blockchain.receive_address", "cardinality": "single"}
+    {"intent": "blockchain.withdraw_target", "cardinality": "single"},
+    {"intent": "basecamp.apps.launch"}
   ],
   "nix": {
     "packages": {

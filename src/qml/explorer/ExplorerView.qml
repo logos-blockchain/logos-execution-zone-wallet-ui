@@ -114,8 +114,9 @@ Rectangle {
     function openBlockchainApp() {
         if (typeof logos === "undefined" || typeof logos.request !== "function")
             return;
+        // Declared under `uses` in metadata.json, or Basecamp refuses it (not_declared).
         logos.request("basecamp.apps.launch", { app: "blockchain_ui" },
-                      function (res) {});
+                      function (res) { console.log("[lez] basecamp.apps.launch blockchain_ui:", JSON.stringify(res)); });
     }
 
     ColumnLayout {
