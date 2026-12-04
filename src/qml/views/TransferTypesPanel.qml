@@ -30,6 +30,8 @@ Item {
     property bool lastSendSucceeded: false
     // The fee choice as fee params for the send, "" for the wallet's defaults (Market).
     readonly property string feeParams: d.feeParamsJson()
+    // Which form is open, so a result shows only under the transfer type that sent it.
+    readonly property string formKey: "send:" + transferTypeBar.currentIndex
 
     // --- Public API: signals out (match backend: transfer_public, transfer_private, transfer_private_owned, transfer_shielded, transfer_shielded_owned, transfer_deshielded) ---
     signal transferPublicRequested(string fromAccountId, string toAddress, string amount)

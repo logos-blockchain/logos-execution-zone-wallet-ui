@@ -61,6 +61,13 @@ Item {
     property string openAccountId: ""
     onPageChanged: openAccountId = ""
 
+    // The form a transfer was made from ("send:<type>" or "bridge:<direction>"): only that form
+    // shows its progress and result, not every Send and Bridge tab. Sending starts on the press,
+    // so the page and sub-tab open at that moment are the ones that sent.
+    property string resultOrigin: ""
+    onTransferPendingChanged: if (transferPending)
+        resultOrigin = root.page === "bridge" ? bridgePanel.formKey : sendPanel.formKey
+
     StackLayout {
         anchors.fill: parent
         currentIndex: ["balance", "send", "bridge", "settings"].indexOf(root.page)
@@ -124,7 +131,8 @@ Item {
                     privateAccountModel: root.privateAccountModel
                     transferPending: root.transferPending
                     estimateFee: root.estimateFee
-                    lastSendSucceeded: !root.transferResultIsError && root.transferResult.length > 0
+                    lastSendSucceeded: root.resultOrigin.indexOf("send:") === 0
+                        && !root.transferResultIsError && root.transferResult.length > 0
                     onTransferPublicRequested: (fromId, toAddress, amount) => root.transferPublicRequested(fromId, toAddress, amount)
                     onTransferPrivateRequested: (fromId, toKeys, amount) => root.transferPrivateRequested(fromId, toKeys, amount)
                     onTransferPrivateOwnedRequested: (fromId, toId, amount) => root.transferPrivateOwnedRequested(fromId, toId, amount)
@@ -134,6 +142,7 @@ Item {
                 }
                 TransferResult {
                     Layout.fillWidth: true
+                    fromHere: root.resultOrigin === sendPanel.formKey
                     transferResult: root.transferResult
                     transferTxHash: root.transferTxHash
                     transferResultIsError: root.transferResultIsError
@@ -161,6 +170,7 @@ Item {
                 spacing: Theme.spacing.medium
 
                 BridgePanel {
+                    id: bridgePanel
                     Layout.fillWidth: true
                     labelPixelSize: sendPanel.labelPixelSize
                     walletBackend: root.walletBackend
@@ -172,6 +182,7 @@ Item {
                 }
                 TransferResult {
                     Layout.fillWidth: true
+                    fromHere: root.resultOrigin === bridgePanel.formKey
                     transferResult: root.transferResult
                     transferTxHash: root.transferTxHash
                     transferResultIsError: root.transferResultIsError
