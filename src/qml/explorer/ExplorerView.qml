@@ -101,10 +101,14 @@ Rectangle {
             || e.indexOf("operation timed out") >= 0;
     }
 
+    // The backend asks the node itself (lez_core only logs a missing node); an error that
+    // reads like a transport failure counts too.
+    readonly property bool nodeOffline: !!(syncStatus && syncStatus.nodeReachable === false)
     readonly property bool nodeUnreachable:
-        root.errorLooksUnreachable
-        && root.syncState !== "Syncing"
-        && root.syncState !== "CaughtUp"
+        root.nodeOffline
+        || (root.errorLooksUnreachable
+            && root.syncState !== "Syncing"
+            && root.syncState !== "CaughtUp")
 
     // Raise whoever can manage the node.
     function openBlockchainApp() {

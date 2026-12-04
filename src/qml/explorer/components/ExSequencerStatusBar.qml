@@ -44,13 +44,17 @@ RowLayout {
                                         : "Up to date · no blocks indexed";
         if (root.syncState === "Syncing")
             return root.targetSlot > 0
-                ? "Syncing… · slot " + root.replayedSlot + " of " + root.targetSlot
-                : "Syncing… · block " + root.heightText;
+                ? "Catching up with the chain · " + root.percent + "%"
+                : "Catching up with the chain · block " + root.heightText;
         if (root.syncState === "Stopped")
             return root.startFailed ? "Sequencer failed to start: " + root.syncError
                                     : "Sequencer not running";
-        return "Starting sequencer…";
+        return "Starting the explorer…";
     }
+
+    // Replay progress, kept under 100 while still syncing.
+    readonly property int percent: root.targetSlot > 0
+        ? Math.min(99, Math.floor(100 * root.replayedSlot / root.targetSlot)) : 0
 
     LogosNotice {
         Layout.fillWidth: true
@@ -65,7 +69,7 @@ RowLayout {
     LogosButton {
         objectName: "explorerOpenBlockchainAppButton"
         visible: root.nodeUnreachable
-        text: qsTr("Check node status")
+        text: qsTr("Open Blockchain app")
         variant: LogosButton.Variant.Primary
         Layout.alignment: Qt.AlignVCenter
         onClicked: root.openBlockchainAppRequested()

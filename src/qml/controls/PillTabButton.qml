@@ -35,12 +35,16 @@ LogosTabButton {
     activeColor: Theme.palette.text
     inactiveColor: Theme.palette.textSubtle
 
-    leftPadding: Theme.spacing.large
-    rightPadding: Theme.spacing.large
+    leftPadding: Theme.spacing.medium
+    rightPadding: Theme.spacing.medium
 
-    // A TabBar splits its width equally, even when the labels don't fit, and they then
-    // overlap. Never narrower than the label: past that the bar scrolls sideways.
-    width: Math.max(implicitWidth, TabBar.tabBar ? TabBar.tabBar.availableWidth / Math.max(1, TabBar.tabBar.count) : implicitWidth)
+    // An equal share of the bar after the gaps between segments (without subtracting them
+    // the row ran 3 gaps past the bar and scrolled). Never narrower than the label: past
+    // that the bar scrolls sideways.
+    readonly property var _bar: TabBar.tabBar
+    width: Math.max(implicitWidth, _bar
+        ? (_bar.availableWidth - _bar.spacing * Math.max(0, _bar.count - 1)) / Math.max(1, _bar.count)
+        : implicitWidth)
 
     font.weight: root.checked ? Theme.typography.weightBold
                               : Theme.typography.weightMedium

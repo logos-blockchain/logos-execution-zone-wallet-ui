@@ -85,6 +85,10 @@ private:
     QString readConfigFile() const;
     bool startSequencerFromFile();
     bool savedConfigAccepted();
+    // lez_core reports a missing Blockchain node only in its log (getStatus stays "Starting"),
+    // so ask the node ourselves and publish the answer as syncStatus.nodeReachable.
+    void probeNode();
+    QString nodeUrlFromConfig() const;
 
     // The indexer call, and the reads in lez_core's JSON shape from either source.
     QJsonValue indexerCall(const QString& method, const QJsonArray& params, bool* ok);
@@ -109,6 +113,10 @@ private:
     QString m_lastStartError;
     int m_autoStartRetriesLeft = 0;
     int m_pollsSinceFailedStart = 0;
+    bool m_nodeReachable = true;
+    bool m_probeInFlight = false;
+    int m_pollsSinceProbe = 1000; // probe on the first poll
+    QString m_nodeUrl;
     QVariantList m_recentBlocks;
     quint64 m_newestLoadedId = 0;
     quint64 m_oldestLoadedId = 0;
