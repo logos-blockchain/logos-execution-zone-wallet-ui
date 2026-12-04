@@ -39,6 +39,11 @@ public:
     void setIndexerUrl(const QString& url);
     QString indexerUrl() const { return m_indexerUrl; }
 
+    // A private send's proof keeps lez_core busy for minutes and its status call returns
+    // nothing meanwhile. While busy (and a short while after, for the calls queued behind
+    // the proof), an empty answer keeps what is shown instead of reading as "not running".
+    void setLezBusy(bool busy);
+
     bool applyConfigJson(QString json);
     bool resetSequencerCache();
     void refreshBlocks();
@@ -112,6 +117,8 @@ private:
     QString m_configFilePath;
     QString m_lastStartError;
     int m_autoStartRetriesLeft = 0;
+    bool m_lezBusy = false;
+    qint64 m_lezBusyUntilMs = 0;
     int m_pollsSinceFailedStart = 0;
     bool m_nodeReachable = true;
     bool m_probeInFlight = false;

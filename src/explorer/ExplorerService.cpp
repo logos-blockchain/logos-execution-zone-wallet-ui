@@ -42,6 +42,8 @@ namespace {
     constexpr int kFailedStartRetryPolls = 5;
     // Polls between checks that the Blockchain node answers (a local HTTP GET).
     constexpr int kNodeProbePolls = 3;
+    // After a proof: the calls queued behind it come back refused for a moment.
+    constexpr qint64 kLezBusyGraceMs = 30000;
     // Above this gap we rebuild the feed from the backend rather than fetch every
     // missing block one by one.
     constexpr quint64 kGapRebuildThreshold = 8;
@@ -728,14 +730,25 @@ void ExplorerService::publishSyncStatus(const SyncStatus& parsed) {
     }
 }
 
+void ExplorerService::setLezBusy(bool busy) {
+    m_lezBusy = busy;
+    if (!busy)
+        m_lezBusyUntilMs = QDateTime::currentMSecsSinceEpoch() + kLezBusyGraceMs;
+}
+
 void ExplorerService::pollTip() {
     quint64 tip = 0;
     QString statusJson;
+    const bool lezBusy = m_lezBusy || QDateTime::currentMSecsSinceEpoch() < m_lezBusyUntilMs;
     if (m_indexerUrl.isEmpty()) {
         // lez_core 0.8 getStatus says whether the in-app sequencer runs (Starting,
         // Syncing, Online) even before it has a finalized block. State queries fail
         // until the executor is online, so only then ask for the tip the feed pages from.
         statusJson = m_modules->lez_core.getStatus();
+        // lez_core is proving: no answer is not "stopped". Keep the status, height and
+        // blocks shown until it answers again.
+        if (statusJson.isEmpty() && lezBusy)
+            return;
         const bool online = applySyncStatus(statusJson);
         tip = online ? m_modules->lez_core.getLastFinalizedBlockId().trimmed().toULongLong() : 0;
         if (++m_pollsSinceProbe >= kNodeProbePolls) {
