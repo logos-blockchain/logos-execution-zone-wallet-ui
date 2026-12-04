@@ -9,6 +9,7 @@
 
 class QTimer;
 struct LogosModules;
+struct SyncStatus;
 
 /**
  * @brief The LEZ block explorer's backend logic, inside the LEZ app's module.
@@ -34,7 +35,7 @@ public:
 
     // A network's indexer (JSON-RPC over HTTP), e.g. devnet's :8779. When set, the
     // explorer reads blocks, transactions and accounts from it and starts no sequencer of
-    // its own, which can't run inside the app yet (logos-execution-zone-module#80).
+    // its own.
     void setIndexerUrl(const QString& url);
     QString indexerUrl() const { return m_indexerUrl; }
 
@@ -70,7 +71,9 @@ private:
     void setDefaultConfig(const QString& v) { m_defaultConfig = v; emit stateChanged(); }
 
     void pollTip();
-    quint64 applySyncStatus(const QString& json);
+    bool applySyncStatus(const QString& json);
+    quint64 applyBlockIdStatus(const QString& json);
+    void publishSyncStatus(const SyncStatus& parsed);
     void resetPollBaseline();
     void clearBlockFeed();
     QVariantMap fetchBlock(quint64 blockId);
@@ -81,6 +84,7 @@ private:
     bool normalizeConfigFile();
     QString readConfigFile() const;
     bool startSequencerFromFile();
+    bool savedConfigAccepted();
 
     // The indexer call, and the reads in lez_core's JSON shape from either source.
     QJsonValue indexerCall(const QString& method, const QJsonArray& params, bool* ok);
@@ -104,6 +108,7 @@ private:
     QString m_configFilePath;
     QString m_lastStartError;
     int m_autoStartRetriesLeft = 0;
+    int m_pollsSinceFailedStart = 0;
     QVariantList m_recentBlocks;
     quint64 m_newestLoadedId = 0;
     quint64 m_oldestLoadedId = 0;
