@@ -118,8 +118,17 @@ Item {
         readonly property string balanceLepta: fromCombo.visible ? fromCombo.currentBalance : ""
         readonly property string balanceAfter: totalLepta.length > 0 && balanceLepta.length > 0
                                                ? Units.subLepta(balanceLepta, totalLepta) : ""
-        readonly property bool cantCover: totalLepta.length > 0 && balanceLepta.length > 0
-                                          && balanceAfter.length === 0
+        // The sequencer holds the fee cap before it moves the amount, so the account needs the
+        // amount plus what's held, not only plus the expected fee.
+        readonly property string neededLepta: amountLepta.length === 0 || feeLepta.length === 0 ? ""
+            : Units.sumLepta([amountLepta,
+                              heldLepta.length > 0 && Units.compareLepta(heldLepta, feeLepta) > 0 ? heldLepta : feeLepta])
+        readonly property bool cantCover: neededLepta.length > 0 && balanceLepta.length > 0
+                                          && Units.subLepta(balanceLepta, neededLepta).length === 0
+        // The most this account can send with this fee: what Max fills in.
+        readonly property string sendableLepta: balanceLepta.length === 0 || feeLepta.length === 0 ? ""
+            : Units.subLepta(balanceLepta,
+                             heldLepta.length > 0 && Units.compareLepta(heldLepta, feeLepta) > 0 ? heldLepta : feeLepta)
         // The least max fee the sequencer accepts for a public send: under it, it refuses.
         readonly property string leastMaxFee: publicFee && dryRun ? String(dryRun.reserve_at_head || "") : ""
         readonly property string advMaxFee: Units.toLepta(Units.normalizeInput(advMaxFeeField.text.trim()))
@@ -284,6 +293,24 @@ Item {
         running: !!root.estimateFee && d.estimate !== null && !d.estimating && !d.refreshing
                  && !root.transferPending && root.visible
         onTriggered: root.runEstimate(true)
+    }
+
+    // A sequencer revert reason, short: no rule-engine prefix, no repeated clause, account ids
+    // shortened, and the common ones in plain words.
+    function plainRevert(reason) {
+        var r = String(reason || "")
+        if (/holds less than the transferred amount/.test(r))
+            return qsTr("the account holds less than the amount.")
+        r = r.replace(/^Program violated execution rules:\s*/, "")
+        var seen = {}, parts = []
+        r.split(/:\s+/).forEach(function (p) {
+            if (p.length > 0 && !seen[p]) { seen[p] = true; parts.push(p) }
+        })
+        r = parts.join(": ")
+        r = r.replace(/[1-9A-HJ-NP-Za-km-z]{32,}|[0-9a-fA-F]{40,}/g, function (id) {
+            return Format.shortenMiddle(id, 6, 4)
+        })
+        return r.length > 160 ? r.slice(0, 157) + "…" : r
     }
 
     // Max: everything but what the fee holds, priced for this recipient and fee choice.
@@ -645,9 +672,13 @@ Item {
                 Layout.fillWidth: true
                 visible: text.length > 0 && !d.estimating
                 wrapMode: Text.WordWrap
-                text: d.revertReason.length > 0 ? qsTr("This send would fail: %1").arg(d.revertReason)
+                // Ours first, in plain words; the sequencer's own reason only when we have none.
+                text: d.cantCover
+                      ? (d.sendableLepta.length > 0 && d.sendableLepta !== "0"
+                         ? qsTr("Not enough for this amount plus the fee. You can send up to %1.").arg(Units.format(d.sendableLepta))
+                         : qsTr("Not enough to cover the fee."))
                     : d.maxFeeTooLow ? qsTr("Pay at most is below the least the sequencer accepts (%1).").arg(Units.format(d.leastMaxFee))
-                    : d.cantCover ? qsTr("Not enough to cover the amount and the fee.")
+                    : d.revertReason.length > 0 ? qsTr("This send would fail: %1").arg(root.plainRevert(d.revertReason))
                     : d.estimateError
                 color: Theme.palette.error
                 font.pixelSize: Theme.typography.secondaryText
