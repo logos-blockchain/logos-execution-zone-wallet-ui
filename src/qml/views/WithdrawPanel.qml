@@ -27,6 +27,11 @@ ColumnLayout {
 
     readonly property int fromFilterCount: fromCombo.count
 
+    // LEZ v0.4.1's bridge program takes deposits only: any withdrawal panics ("Withdraws are
+    // disabled in the current version of LEZ", logos-execution-zone lez/programs/bridge/src/
+    // main.rs). The form stays, greyed out, for the LEZ version that enables them.
+    readonly property bool withdrawalsEnabled: false
+
     QtObject {
         id: d
         readonly property string fromId: root.fromFilterCount > 0 && fromCombo.currentIndex >= 0
@@ -39,8 +44,18 @@ ColumnLayout {
     }
 
 
+    LogosNotice {
+        objectName: "lezWithdrawDisabled"
+        Layout.fillWidth: true
+        shown: !root.withdrawalsEnabled
+        severity: LogosNotice.Info
+        message: qsTr("LEZ doesn't allow withdrawals yet on this version.")
+    }
+
     // From: a public account (withdrawals leave from public accounts only).
     FieldBlock {
+        enabled: root.withdrawalsEnabled
+        opacity: enabled ? 1 : 0.4
         label: qsTr("From")
         labelPixelSize: root.labelPixelSize
 
@@ -63,6 +78,8 @@ ColumnLayout {
 
     // To: the Bedrock account's public key, cleared with the round x.
     FieldBlock {
+        enabled: root.withdrawalsEnabled
+        opacity: enabled ? 1 : 0.4
         label: qsTr("To")
         labelPixelSize: root.labelPixelSize
 
@@ -138,6 +155,8 @@ ColumnLayout {
 
     // Amount, the token inside the field, what the account has under it.
     FieldBlock {
+        enabled: root.withdrawalsEnabled
+        opacity: enabled ? 1 : 0.4
         label: qsTr("Amount")
         labelPixelSize: root.labelPixelSize
 
@@ -186,7 +205,8 @@ ColumnLayout {
         Layout.fillWidth: true
         text: qsTr("Bridge")
         font.pixelSize: Theme.typography.secondaryText
-        enabled: d.sendEnabled
+        enabled: root.withdrawalsEnabled && d.sendEnabled
+        opacity: root.withdrawalsEnabled ? 1 : 0.4
         onClicked: {
             var amount = Units.normalizeInput(amountField.text.trim())
             if (d.fromId.length > 0 && d.to.length > 0 && amount.length > 0)
