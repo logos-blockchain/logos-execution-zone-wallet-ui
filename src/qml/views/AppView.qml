@@ -27,6 +27,10 @@ Item {
     property bool transferProving: false
     // The send flow asks this before a send: review the fee first (the Send tab's switch).
     readonly property bool previewFee: sendPanel.previewFee
+    // The Send tab's fee choice (Low / Market / Fast) as fee params, "" for the defaults.
+    readonly property string feeParams: sendPanel.feeParams
+    // Runs a dry run for the inline fee: (slot, args, feeParamsJson, onResult({ok, report, error})).
+    property var estimateFee: null
     property int lastSyncedBlock: 0
     property int currentBlockHeight: 0
     property string sequencerAddr: ""
@@ -109,6 +113,7 @@ Item {
                 publicAccountModel: root.publicAccountModel
                 privateAccountModel: root.privateAccountModel
                 transferPending: root.transferPending
+                estimateFee: root.estimateFee
                 onTransferPublicRequested: (fromId, toAddress, amount) => root.transferPublicRequested(fromId, toAddress, amount)
                 onTransferPrivateRequested: (fromId, toKeys, amount) => root.transferPrivateRequested(fromId, toKeys, amount)
                 onTransferPrivateOwnedRequested: (fromId, toId, amount) => root.transferPrivateOwnedRequested(fromId, toId, amount)

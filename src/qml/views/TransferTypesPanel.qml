@@ -20,8 +20,13 @@ Item {
     property var publicAccountModel: null
     property var privateAccountModel: null
     property bool transferPending: false
-    // Whether Send first shows the fee review (FeeConfirmDialog).
+    // Whether Send first shows the confirm summary (FeeConfirmDialog).
     property alias previewFee: previewFeeSwitch.checked
+    // Runs a dry run: (slot, args, feeParamsJson, onResult({ok, report, error})). Set by the
+    // app; without it the form shows no estimate and Send works as before.
+    property var estimateFee: null
+    // The fee choice as fee params for the send, "" for the wallet's defaults (Market).
+    readonly property string feeParams: d.tierParams()
 
     // --- Public API: signals out (match backend: transfer_public, transfer_private, transfer_private_owned, transfer_shielded, transfer_shielded_owned, transfer_deshielded) ---
     signal transferPublicRequested(string fromAccountId, string toAddress, string amount)
@@ -78,6 +83,69 @@ Item {
             qsTr("Private to public. The amount arriving at the public account is visible; who sent it isn't.")
         ]
 
+        // --- The fee, estimated as the form is filled in ---
+        // Low / Market / Fast, as the Ethereum wallet names them. Market is the wallet's
+        // defaults (no tip, fee rises covered for 5 blocks); Low covers 2 blocks, so less is
+        // held; Fast tips the block producer about the Market fee again and covers 10 blocks.
+        property string tier: "market"
+        property string marketFee: ""     // lepta: what Fast tips
+        property var estimate: null       // the dry run for the form as it is now
+        property bool estimating: false
+        property string estimateError: ""
+        // The wallet's error code when the estimate failed: 12 insufficient funds, 21 can't
+        // cover the fee, 26 would revert. Those stop Send; anything else (a network hiccup)
+        // doesn't, the send itself says what happened.
+        property int estimateCode: 0
+        readonly property var fee: estimate && estimate.fee ? estimate.fee : null
+        readonly property var dryRun: estimate && estimate.dry_run ? estimate.dry_run : null
+        readonly property bool publicFee: fee !== null && fee.kind === "public"
+        readonly property string feeLepta: dryRun ? String(dryRun.fee_at_head || "") : ""
+        // What is held from the payer while the send is pending: the cap a public send declares,
+        // the reserve a private one carries.
+        readonly property string heldLepta: !fee ? "" : String((publicFee ? fee.max_fee : fee.reserve) || "")
+        readonly property string revertReason: dryRun && dryRun.revert_reason ? String(dryRun.revert_reason) : ""
+        readonly property string amountLepta: Units.toLepta(Units.normalizeInput(amountField.text.trim()))
+        readonly property string totalLepta: feeLepta.length > 0 && amountLepta.length > 0
+                                             ? Units.sumLepta([amountLepta, feeLepta]) : ""
+        readonly property string balanceLepta: fromCombo.visible ? fromCombo.currentBalance : ""
+        readonly property string balanceAfter: totalLepta.length > 0 && balanceLepta.length > 0
+                                               ? Units.subLepta(balanceLepta, totalLepta) : ""
+        readonly property bool cantCover: totalLepta.length > 0 && balanceLepta.length > 0
+                                          && balanceAfter.length === 0
+        // A send the estimate already knows fails: Send stays off.
+        readonly property bool blocked: revertReason.length > 0 || cantCover
+                                        || estimateCode === 12 || estimateCode === 21 || estimateCode === 26
+        // Ready to send: the form is filled in and the estimate is clean.
+        readonly property bool valid: sendEnabled && !estimating && !blocked
+                                      && (estimate !== null || !root.estimateFee)
+
+        function tierParams() {
+            if (tier === "low") return JSON.stringify({ headroom_blocks: "2" })
+            if (tier === "fast") {
+                var p = { headroom_blocks: "10" }
+                if (marketFee.length > 0) p.tip = marketFee
+                return JSON.stringify(p)
+            }
+            return ""
+        }
+
+        // The backend call Send would make for the form as it is: { slot, args }, or null.
+        function currentRequest(amountOverride) {
+            var amount = amountOverride !== undefined ? amountOverride
+                                                      : Units.normalizeInput(amountField.text.trim())
+            var own = ownTo.length > 0
+            // A picked account goes by its ID; a pasted public address is decoded from
+            // Base58; pasted keys go as they are.
+            var to = own ? ownTo : (toPrivate ? typed : Base58.decode(typed))
+            if (fromId.length === 0 || !to || to.length === 0 || !amount || amount.length === 0 || !toValid)
+                return null
+            var slot = isPublicTab ? "transferPublic"
+                     : isPrivateTab ? (own ? "transferPrivateOwned" : "transferPrivate")
+                     : isShieldedTab ? (own ? "transferShieldedOwned" : "transferShielded")
+                     : "transferDeshielded"
+            return { slot: slot, args: [fromId, to, amount] }
+        }
+
         function clearTo() {
             ownTo = ""
             ownToName = ""
@@ -116,6 +184,71 @@ Item {
     Connections {
         target: fromCombo
         function onCurrentValueChanged() { if (d.ownTo === fromCombo.currentValue) d.clearTo() }
+    }
+
+    // Estimate again a moment after the form stops changing.
+    function scheduleEstimate() {
+        d.estimate = null
+        d.estimateError = ""
+        d.estimateCode = 0
+        d.estimating = d.currentRequest() !== null && !!root.estimateFee
+        estimateTimer.restart()
+    }
+    Timer { id: estimateTimer; interval: 700; onTriggered: root.runEstimate() }
+    Connections { target: transferTypeBar; function onCurrentIndexChanged() { root.scheduleEstimate() } }
+    Connections { target: fromCombo; function onCurrentValueChanged() { root.scheduleEstimate() } }
+    Connections { target: d; function onOwnToChanged() { root.scheduleEstimate() } function onTierChanged() { root.scheduleEstimate() } }
+    onTransferPendingChanged: if (!transferPending) scheduleEstimate()
+
+    function runEstimate() {
+        var req = d.currentRequest()
+        if (!req || !root.estimateFee || root.transferPending) {
+            d.estimating = false
+            return
+        }
+        var key = JSON.stringify([req.slot, req.args, d.tier])
+        d.estimating = true
+        var finish = function (res) {
+            var now = d.currentRequest()
+            if (!now || JSON.stringify([now.slot, now.args, d.tier]) !== key) return   // the form moved on
+            d.estimating = false
+            d.estimate = res.ok ? res.report : null
+            d.estimateError = res.ok ? "" : (res.error || "")
+            d.estimateCode = res.ok ? 0 : (res.code || -1)
+        }
+        if (d.tier === "fast") {
+            // Fast tips about the Market fee: price Market first.
+            root.estimateFee(req.slot, req.args, "", function (m) {
+                if (m.ok && m.report && m.report.dry_run)
+                    d.marketFee = String(m.report.dry_run.fee_at_head || "")
+                root.estimateFee(req.slot, req.args, d.tierParams(), finish)
+            })
+        } else {
+            root.estimateFee(req.slot, req.args, d.tierParams(), finish)
+        }
+    }
+
+    // Max: everything but what the fee holds, priced for this recipient and fee choice.
+    function fillMax() {
+        var balance = d.balanceLepta
+        var req = d.currentRequest("0.000000001")
+        if (!req) {
+            d.estimateError = qsTr("Choose who it goes to first: the fee depends on it.")
+            return
+        }
+        d.estimating = true
+        root.estimateFee(req.slot, req.args, d.tierParams(), function (res) {
+            d.estimating = false
+            var f = res.ok && res.report ? res.report.fee : null
+            if (!f) { d.estimateError = res.error || ""; return }
+            var held = String((f.kind === "public" ? f.max_fee : f.reserve) || "")
+            var max = Units.subLepta(balance, held)
+            if (!max || max === "0") {
+                d.estimateError = qsTr("Not enough to cover the fee.")
+                return
+            }
+            amountField.text = Units.canonical(max).replace(".", Qt.locale().decimalPoint)
+        })
     }
 
     // As tall as its content, so what follows it on the page (the result notice) sits right
@@ -195,6 +328,7 @@ Item {
                     id: toField
                     objectName: "lezSendTo"
                     Layout.fillWidth: true
+                    onTextChanged: root.scheduleEstimate()
                     rightPadding: clearTo.visible ? clearTo.width + 16 : 12
                     placeholderText: d.toPrivate ? qsTr("Recipient's keys")
                                                  : qsTr("Recipient's address")
@@ -317,6 +451,7 @@ Item {
                 placeholderText: "0" + Qt.locale().decimalPoint + "00"
                 validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
                 Component.onCompleted: backgroundItem.color = Theme.palette.backgroundInset
+                onTextChanged: root.scheduleEstimate()
 
                 LogosText {
                     id: unitLabel
@@ -343,6 +478,102 @@ Item {
                     color: Theme.palette.textSecondary
                     font.pixelSize: Theme.typography.secondaryText
                 }
+                Item { Layout.fillWidth: true }
+                LogosButton {
+                    objectName: "lezSendMax"
+                    visible: !!root.estimateFee
+                    enabled: !root.transferPending && !d.estimating
+                    compact: true
+                    text: qsTr("Max")
+                    onClicked: root.fillMax()
+                }
+            }
+        }
+
+        // The fee: a choice like the Ethereum wallet's, then what this send costs, estimated by
+        // a dry run as the form is filled in, and anything that would stop it.
+        FieldBlock {
+            objectName: "lezSendFeeBlock"
+            label: qsTr("Network fee")
+            labelPixelSize: transferTypeBar.font.pixelSize
+            visible: !!root.estimateFee
+
+            RowLayout {
+                spacing: Theme.spacing.large
+                Repeater {
+                    model: [["low", qsTr("Low")], ["market", qsTr("Market")], ["fast", qsTr("Fast")]]
+                    LogosRadioButton {
+                        objectName: "lezFeeTier_" + modelData[0]
+                        text: modelData[1]
+                        checked: d.tier === modelData[0]
+                        onClicked: d.tier = modelData[0]
+                    }
+                }
+            }
+
+            LogosText {
+                objectName: "lezSendFeeLine"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: d.estimating ? qsTr("Estimating…")
+                    : d.feeLepta.length > 0 ? qsTr("≈ %1").arg(Units.format(d.feeLepta))
+                    : d.sendEnabled ? "" : qsTr("Shown once To and Amount are filled in.")
+                visible: text.length > 0
+                color: d.feeLepta.length > 0 && !d.estimating ? Theme.palette.text : Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.secondaryText
+            }
+            LogosText {
+                objectName: "lezSendTotalLine"
+                Layout.fillWidth: true
+                visible: !d.estimating && d.totalLepta.length > 0 && !d.cantCover
+                wrapMode: Text.WordWrap
+                text: d.balanceAfter.length > 0
+                      ? qsTr("Total ≈ %1 · Balance after ≈ %2").arg(Units.format(d.totalLepta)).arg(Units.format(d.balanceAfter))
+                      : qsTr("Total ≈ %1").arg(Units.format(d.totalLepta))
+                color: Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.secondaryText
+            }
+            LogosText {
+                objectName: "lezSendHeldLine"
+                Layout.fillWidth: true
+                visible: !d.estimating && d.heldLepta.length > 0 && d.feeLepta.length > 0
+                         && Units.compareLepta(d.heldLepta, d.feeLepta) > 0
+                wrapMode: Text.WordWrap
+                text: qsTr("Up to %1 is held while it's sent; what isn't used comes back.").arg(Units.format(d.heldLepta))
+                      + (d.publicFee ? "" : " " + qsTr("Unused amounts under 0.001 go to the block producer."))
+                color: Theme.palette.textTertiary
+                font.pixelSize: Theme.typography.secondaryText
+            }
+            LogosText {
+                objectName: "lezSendTierHint"
+                Layout.fillWidth: true
+                visible: d.tier !== "market"
+                wrapMode: Text.WordWrap
+                text: d.tier === "low"
+                      ? qsTr("Low holds less, but the send fails if fees climb fast before it's in a block.")
+                      : qsTr("Fast tips the block producer about the fee again, to go first when blocks are full.")
+                color: Theme.palette.textTertiary
+                font.pixelSize: Theme.typography.secondaryText
+            }
+            LogosText {
+                objectName: "lezSendPrivateCost"
+                Layout.fillWidth: true
+                visible: !d.isPublicTab
+                wrapMode: Text.WordWrap
+                text: qsTr("Private sends carry a proof, so they cost more than public ones.")
+                color: Theme.palette.textTertiary
+                font.pixelSize: Theme.typography.secondaryText
+            }
+            LogosText {
+                objectName: "lezSendFeeProblem"
+                Layout.fillWidth: true
+                visible: text.length > 0 && !d.estimating
+                wrapMode: Text.WordWrap
+                text: d.revertReason.length > 0 ? qsTr("This send would fail: %1").arg(d.revertReason)
+                    : d.cantCover ? qsTr("Not enough to cover the amount and the fee.")
+                    : d.estimateError
+                color: Theme.palette.error
+                font.pixelSize: Theme.typography.secondaryText
             }
         }
 
@@ -350,7 +581,7 @@ Item {
         LogosSwitch {
             id: previewFeeSwitch
             objectName: "previewFeeSwitch"
-            text: qsTr("Review the fee before sending")
+            text: qsTr("Confirm before sending")
             checked: true
         }
 
@@ -360,15 +591,16 @@ Item {
             // Off and saying so from the press until there is a result to show.
             text: root.transferPending ? qsTr("Sending…") : qsTr("Send")
             font.pixelSize: Theme.typography.secondaryText
-            enabled: d.sendEnabled
+            enabled: d.sendEnabled && !d.blocked
+            // Primary once the form is filled in and the estimate is clean.
+            variant: d.valid ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
             onClicked: {
-                var fromId = d.fromId
-                var amount = Units.normalizeInput(amountField.text.trim())
+                var req = d.currentRequest()
+                if (!req) return
+                var fromId = req.args[0]
+                var to = req.args[1]
+                var amount = req.args[2]
                 var own = d.ownTo.length > 0
-                // A picked account goes by its ID; a pasted public address is decoded from
-                // Base58; pasted keys go as they are.
-                var to = own ? d.ownTo : (d.toPrivate ? d.typed : Base58.decode(d.typed))
-                if (fromId.length === 0 || to.length === 0 || amount.length === 0) return
                 if (d.isPublicTab)
                     root.transferPublicRequested(fromId, to, amount)
                 else if (d.isPrivateTab)

@@ -7,6 +7,7 @@ import Logos.Controls
 import "views"
 import "popups"
 import "Base58.js" as Base58
+import "Format.js" as Format
 import "explorer"
 
 Rectangle {
@@ -159,6 +160,39 @@ Rectangle {
 
     color: Theme.palette.background
 
+    // Dry runs for the Send form's inline fee: the same backend slot a send would use, with
+    // dryRun set. A newer estimate drops an older one's late answer.
+    QtObject {
+        id: estimator
+        property int generation: 0
+
+        function run(slotName, slotArgs, feeParamsJson, onResult) {
+            if (!backend || typeof backend[slotName] !== "function") {
+                onResult({ ok: false, error: "", report: null })
+                return
+            }
+            var gen = ++generation
+            logos.watch(backend[slotName](slotArgs[0], slotArgs[1], slotArgs[2], feeParamsJson, true),
+                function(raw) {
+                    if (gen !== generation) return
+                    var obj = null
+                    try { obj = JSON.parse(raw) } catch (e) {}
+                    if (obj && obj.success && obj.is_dry_run) {
+                        onResult({ ok: true, report: obj, error: "", code: 0 })
+                    } else {
+                        var message = obj && obj.error ? obj.error : raw
+                        var m = String(message || "").match(/wallet FFI error (\d+)/)
+                        onResult({ ok: false, report: null, error: ffiErrors.format(message),
+                                   code: m ? parseInt(m[1]) : -1 })
+                    }
+                },
+                function(error) {
+                    if (gen !== generation) return
+                    onResult({ ok: false, report: null, error: qsTr("Error: %1").arg(error) })
+                })
+        }
+    }
+
     // One send at a time: simulate it, let the user review and adjust the fee,
     // then send it with exactly the overrides that were reviewed.
     QtObject {
@@ -180,14 +214,27 @@ Rectangle {
             args = slotArgs
             proves = generatesProof
             generation += 1
+            // The fee choice on the Send form (Low / Market / Fast), as fee params.
+            var tierParams = dashboardView.feeParams || ""
             if (!dashboardView.previewFee) {
-                send("")
+                send(tierParams)
                 return
             }
             feeDialog.resetFields()
             feeDialog.gasLimitEditable = !generatesProof
+            feeDialog.prefill(tierParams)
+            feeDialog.summaryFrom = describeAccount(slotArgs[0])
+            feeDialog.summaryTo = describeAccount(slotArgs[1])
+            feeDialog.summaryAmount = slotArgs[2]
             feeDialog.open()
-            simulate("")
+            simulate(tierParams)
+        }
+
+        // An account id (hex) as its short Base58 address; private keys (JSON) as words.
+        function describeAccount(value) {
+            var v = String(value || "")
+            if (/^[0-9a-fA-F]{64}$/.test(v)) return Format.shortenMiddle(Base58.encode(v))
+            return v.indexOf("{") === 0 ? qsTr("Private recipient (keys)") : Format.shortenMiddle(v)
         }
 
         function call(feeParamsJson, dryRun, onResult) {
@@ -736,6 +783,9 @@ Rectangle {
             id: mainView
             AppView {
                 id: dashboardView
+                estimateFee: function (slotName, slotArgs, feeParamsJson, onResult) {
+                    estimator.run(slotName, slotArgs, feeParamsJson, onResult)
+                }
                 page: root.currentTab
                 walletBackend: root.backend
                 networkName: root.networkNameOf(backend ? backend.sequencerAddr : "")

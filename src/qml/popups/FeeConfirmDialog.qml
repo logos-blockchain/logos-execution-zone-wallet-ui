@@ -20,6 +20,17 @@ LogosDialog {
     // Off for sends that carry a proof: their gas limit override excludes the
     // proof's verification gas, which the reported limit includes.
     property bool gasLimitEditable: true
+    // The send, for the summary: short addresses and the amount (canonical token text).
+    property string summaryFrom: ""
+    property string summaryTo: ""
+    property string summaryAmount: ""
+    // The fee settings, folded by default.
+    property bool showSettings: false
+    readonly property string feeAtHead: dryRun ? String(dryRun.fee_at_head || "") : ""
+    readonly property string totalLepta: {
+        var a = Units.toLepta(summaryAmount)
+        return a.length > 0 && feeAtHead.length > 0 ? Units.sumLepta([a, feeAtHead]) : ""
+    }
 
     // Both carry lez_core's fee_params_json ("" when nothing is overridden).
     signal simulateRequested(string feeParamsJson)
@@ -45,7 +56,20 @@ LogosDialog {
 
     // Not reset(): a Dialog already has a reset() signal, and Qt refuses the override, so
     // the previous review's report and overrides stayed.
+    // The Send form's fee choice (Low / Market / Fast) in the fields, so the review simulates
+    // and sends exactly that unless the person changes it.
+    function prefill(feeParamsJson) {
+        var p = {}
+        try { p = feeParamsJson ? JSON.parse(feeParamsJson) : {} } catch (e) { p = {} }
+        var dp = Qt.locale().decimalPoint
+        if (p.gas_limit) gasLimitField.text = String(p.gas_limit)
+        if (p.max_fee) maxFeeField.text = Units.canonical(String(p.max_fee)).replace(".", dp)
+        if (p.tip) tipField.text = Units.canonical(String(p.tip)).replace(".", dp)
+        if (p.headroom_blocks) headroomField.text = String(p.headroom_blocks)
+    }
+
     function resetFields() {
+        showSettings = false
         report = null
         simulatedParams = ""
         errorText = ""
@@ -109,7 +133,7 @@ LogosDialog {
         spacing: Theme.spacing.medium
 
         LogosText {
-            text: qsTr("Review fee")
+            text: qsTr("Confirm send")
             font.pixelSize: Theme.typography.titleText
             font.weight: Theme.typography.weightBold
             color: Theme.palette.text
@@ -139,14 +163,54 @@ LogosDialog {
             color: Theme.palette.error
         }
 
+        // The send at a glance.
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spacing.small
+            ReportRow { visible: root.summaryFrom.length > 0; label: qsTr("From"); value: root.summaryFrom }
+            ReportRow { visible: root.summaryTo.length > 0; label: qsTr("To"); value: root.summaryTo }
+            ReportRow {
+                visible: root.summaryAmount.length > 0
+                label: qsTr("Amount")
+                value: Units.format(Units.toLepta(root.summaryAmount))
+            }
+            ReportRow {
+                objectName: "feeSummaryNetworkFee"
+                visible: root.feeAtHead.length > 0
+                label: qsTr("Network fee")
+                value: "≈ " + Units.format(root.feeAtHead)
+            }
+            ReportRow {
+                visible: root.totalLepta.length > 0
+                label: qsTr("Total")
+                value: "≈ " + Units.format(root.totalLepta)
+            }
+            LogosText {
+                Layout.fillWidth: true
+                visible: root.revertReason.length > 0
+                wrapMode: Text.WordWrap
+                text: qsTr("This send would fail: %1").arg(root.revertReason)
+                font.pixelSize: Theme.typography.secondaryText
+                color: Theme.palette.error
+            }
+        }
+
+        LogosButton {
+            objectName: "feeSettingsToggle"
+            Layout.alignment: Qt.AlignLeft
+            compact: true
+            text: root.showSettings ? qsTr("Fee settings ▾") : qsTr("Fee settings ▸")
+            onClicked: root.showSettings = !root.showSettings
+        }
+
         // What the simulation measured and what the send would declare.
         ColumnLayout {
             Layout.fillWidth: true
-            visible: root.report !== null
+            visible: root.report !== null && root.showSettings
             spacing: Theme.spacing.small
 
             ReportRow {
-                label: qsTr("Estimated fee")
+                label: qsTr("Network fee now")
                 value: root.dryRun ? Units.format(root.dryRun.fee_at_head) : ""
             }
             ReportRow {
@@ -155,35 +219,28 @@ LogosDialog {
                 value: root.isPublicFee ? root.fee.gas_limit : ""
             }
             ReportRow {
-                label: root.isPublicFee ? qsTr("Maximum fee") : qsTr("Reserved for the fee")
+                label: root.isPublicFee ? qsTr("Pay at most") : qsTr("Held for the fee")
                 value: !root.fee ? "" : Units.format(root.isPublicFee ? root.fee.max_fee : root.fee.reserve)
             }
             ReportRow {
                 visible: root.minMaxFee.length > 0
-                label: qsTr("Lowest accepted maximum fee")
+                label: qsTr("Least the sequencer accepts")
                 value: Units.format(root.minMaxFee)
             }
             ReportRow {
-                label: qsTr("Tip")
+                label: qsTr("Tip to the block producer")
                 value: root.fee ? Units.format(root.fee.tip) : ""
             }
             ReportRow {
                 visible: !root.isPublicFee
-                label: qsTr("Fee headroom")
+                label: qsTr("Covers fee rises for")
                 value: root.dryRun ? qsTr("%1 blocks").arg(root.dryRun.headroom_blocks) : ""
-            }
-            LogosText {
-                Layout.fillWidth: true
-                visible: root.revertReason.length > 0
-                wrapMode: Text.WordWrap
-                text: qsTr("This transaction would revert: %1").arg(root.revertReason)
-                font.pixelSize: Theme.typography.secondaryText
-                color: Theme.palette.error
             }
         }
 
         LogosText {
             Layout.topMargin: Theme.spacing.small
+            visible: root.showSettings
             text: qsTr("Change the fee (optional)")
             font.pixelSize: Theme.typography.secondaryText
             font.weight: Theme.typography.weightBold
@@ -196,6 +253,7 @@ LogosDialog {
             columnSpacing: Theme.spacing.medium
             rowSpacing: Theme.spacing.small
             enabled: !root.busy
+            visible: root.showSettings
 
             FieldLabel { visible: root.isPublicFee && root.gasLimitEditable; text: qsTr("Gas limit") }
             LogosTextField {
@@ -206,7 +264,7 @@ LogosDialog {
                 validator: RegularExpressionValidator { regularExpression: /^[0-9]*$/ }
             }
 
-            FieldLabel { visible: root.isPublicFee; text: qsTr("Maximum fee (%1)").arg(Units.SYMBOL) }
+            FieldLabel { visible: root.isPublicFee; text: qsTr("Pay at most (%1)").arg(Units.SYMBOL) }
             LogosTextField {
                 id: maxFeeField
                 objectName: "feeMaxFeeField"
@@ -215,7 +273,7 @@ LogosDialog {
                 validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
             }
 
-            FieldLabel { text: qsTr("Tip (%1)").arg(Units.SYMBOL) }
+            FieldLabel { text: qsTr("Tip to the block producer (%1)").arg(Units.SYMBOL) }
             LogosTextField {
                 id: tipField
                 objectName: "feeTipField"
@@ -224,7 +282,7 @@ LogosDialog {
             }
 
             // Prices the fee at the base fees this many blocks of the steepest climb ahead.
-            FieldLabel { text: qsTr("Fee headroom (blocks)") }
+            FieldLabel { text: qsTr("Cover fee rises for (blocks)") }
             LogosTextField {
                 id: headroomField
                 objectName: "feeHeadroomField"
@@ -237,7 +295,7 @@ LogosDialog {
             Layout.fillWidth: true
             visible: root.maxFeeTooLow
             wrapMode: Text.WordWrap
-            text: qsTr("The maximum fee is below the lowest the sequencer accepts.")
+            text: qsTr("Pay at most is below the least the sequencer accepts.")
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.error
         }
@@ -259,6 +317,7 @@ LogosDialog {
             }
             Item { Layout.fillWidth: true }
             LogosButton {
+                visible: root.showSettings
                 text: qsTr("Update estimate")
                 enabled: !root.busy && root.inputValid && !root.maxFeeTooLow
                 onClicked: root.simulateRequested(root.feeParamsJson())
