@@ -100,7 +100,8 @@ Item {
             TransferTypesPanel {
                 id: sendPanel
                 Layout.fillWidth: true
-                Layout.fillHeight: true
+                // Only its own height: the result notice sits right under the Send button.
+                Layout.fillHeight: false
                 publicAccountModel: root.publicAccountModel
                 privateAccountModel: root.privateAccountModel
                 transferPending: root.transferPending
@@ -119,6 +120,7 @@ Item {
                 transferPending: root.transferPending
                 onViewInExplorerRequested: (h) => root.viewTxInExplorerRequested(h)
             }
+            Item { Layout.fillHeight: true }
         }
 
         // ---- Bridge ----

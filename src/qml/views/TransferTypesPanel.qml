@@ -116,8 +116,15 @@ Item {
         function onCurrentValueChanged() { if (d.ownTo === fromCombo.currentValue) d.clearTo() }
     }
 
+    // As tall as its content, so what follows it on the page (the result notice) sits right
+    // under the Send button.
+    implicitHeight: sendColumn.implicitHeight
+
     ColumnLayout {
-        anchors.fill: parent
+        id: sendColumn
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
         spacing: Theme.spacing.medium
 
         // Transfer type toggle — pill-shaped, so this secondary row reads as a
