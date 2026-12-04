@@ -4,8 +4,11 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 
-// Under Send and Bridge: the proof while it is made, then the outcome, with the sent
-// transaction one click away in the Explorer.
+import "../Format.js" as Format
+
+// Under Send and Bridge: the proof while it is made, then the outcome as a notice right
+// under the button, with the sent transaction one click away in the Explorer. ✕ hides it
+// until the next result.
 ColumnLayout {
     id: root
 
@@ -15,6 +18,11 @@ ColumnLayout {
     property bool transferPending: false
 
     signal viewInExplorerRequested(string txHash)
+
+    // The result the person closed; a new one shows again.
+    property string dismissedResult: ""
+    readonly property bool hasResult: !root.transferPending && root.transferResult.length > 0
+    readonly property bool sent: !root.transferResultIsError && root.transferTxHash.length > 0
 
     // A layout inside a layout fills the height by default: this one takes only its own,
     // or it splits the page with the form above it and leaves half of it empty.
@@ -40,33 +48,39 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
+    LogosNotice {
+        id: notice
+        objectName: "lezTransferResultNotice"
         Layout.fillWidth: true
-        visible: !root.transferPending && root.transferResult.length > 0
-        LogosCopyableText {
-            Layout.fillWidth: true
-            text: root.transferResult
-            copyText: root.transferTxHash || root.transferResult
-            textColor: root.transferResultIsError ? Theme.palette.error : Theme.palette.textSecondary
-            showCopyButton: true
+        closable: true
+        shown: root.hasResult && root.dismissedResult !== root.transferResult
+        severity: root.transferResultIsError ? LogosNotice.Error : LogosNotice.Success
+        title: root.sent ? qsTr("Sent") : ""
+        // A sent transaction is in no block yet: LEZ makes one about once a minute.
+        message: root.sent
+            ? qsTr("Tx %1. It appears in the Explorer in a couple of minutes, once a block includes it.")
+                  .arg(Format.shortenMiddle(root.transferTxHash, 10, 8))
+            : root.transferResult
+        actions: [
+            LogosCopyButton {
+                objectName: "lezTransferResultCopy"
+                value: root.transferTxHash || root.transferResult
+            },
+            LogosButton {
+                objectName: "lezViewTxInExplorerButton"
+                visible: root.sent
+                compact: true
+                text: qsTr("View in explorer")
+                onClicked: root.viewInExplorerRequested(root.transferTxHash)
+            }
+        ]
+        // ✕ sets `shown` itself, which drops the binding above: note what was closed and bind
+        // again, so the next result shows.
+        onDismissed: {
+            root.dismissedResult = root.transferResult
+            notice.shown = Qt.binding(function () {
+                return root.hasResult && root.dismissedResult !== root.transferResult
+            })
         }
-        LogosButton {
-            objectName: "lezViewTxInExplorerButton"
-            visible: !root.transferResultIsError && root.transferTxHash.length > 0
-            compact: true
-            text: qsTr("View in explorer")
-            onClicked: root.viewInExplorerRequested(root.transferTxHash)
-        }
-    }
-
-    // A sent transaction is in no block yet: LEZ makes one about once a minute.
-    LogosText {
-        objectName: "lezTxExplorerDelayHint"
-        Layout.fillWidth: true
-        visible: !root.transferPending && !root.transferResultIsError && root.transferTxHash.length > 0
-        text: qsTr("It appears in the Explorer in a couple of minutes, once a block includes it.")
-        wrapMode: Text.WordWrap
-        font.pixelSize: Theme.typography.secondaryText
-        color: Theme.palette.textTertiary
     }
 }
