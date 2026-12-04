@@ -25,7 +25,19 @@ ColumnLayout {
     // The result the person closed; a new one shows again, even with the same text.
     property string dismissedResult: ""
     readonly property bool pendingHere: root.fromHere && root.transferPending
-    onPendingHereChanged: if (pendingHere) dismissedResult = ""
+    onPendingHereChanged: if (pendingHere) { dismissedResult = ""; elapsed = 0 }
+    // Seconds since the send started, so a proof that takes minutes visibly moves.
+    property int elapsed: 0
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.pendingHere
+        onTriggered: root.elapsed += 1
+    }
+    function clock(sec) {
+        var m = Math.floor(sec / 60), s = sec % 60
+        return m + ":" + (s < 10 ? "0" : "") + s
+    }
     readonly property bool hasResult: root.fromHere && !root.transferPending && root.transferResult.length > 0
     readonly property bool sent: !root.transferResultIsError && root.transferTxHash.length > 0
 
@@ -47,7 +59,9 @@ ColumnLayout {
         }
         LogosText {
             Layout.fillWidth: true
-            text: root.transferProving ? qsTr("Generating proof, please wait…") : qsTr("Sending…")
+            text: root.transferProving
+                  ? qsTr("Generating proof… %1. It usually takes 3 to 4 minutes.").arg(root.clock(root.elapsed))
+                  : qsTr("Sending…")
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.textSecondary
         }

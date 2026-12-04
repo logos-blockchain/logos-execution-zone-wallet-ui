@@ -268,7 +268,9 @@ Rectangle {
             // result: a public send makes no proof but still takes a few seconds.
             dashboard.transferPending = true
             dashboard.transferProving = proves
+            root.walletProving = proves
             call(feeParamsJson, false, function(raw) {
+                root.walletProving = false
                 dashboard.transferPending = false
                 ffiErrors.applyTransferResult(dashboard, raw)
             })
@@ -566,8 +568,25 @@ Rectangle {
         ToolTip.text: root.backend ? root.backend.sequencerAddr : ""
     }
 
+    // A private send's proof keeps lez_core busy for minutes. It doesn't answer the height
+    // poll meanwhile, which the backend reads as "can't reach the sequencer": not a fault. While
+    // the proof runs, and for a short while after (the next poll clears it), no sync problem
+    // shows and the wallet chip says Proving.
+    property bool walletProving: false
+    property bool proofGrace: false
+    onWalletProvingChanged: {
+        if (walletProving) proofGrace = true
+        else proofGraceTimer.restart()
+    }
+    Timer {
+        id: proofGraceTimer
+        interval: 30000
+        onTriggered: root.proofGrace = false
+    }
+    readonly property string syncProblemShown: root.proofGrace || !root.backend ? "" : root.backend.syncProblem
+
     component WalletChip: LogosBadge {
-        readonly property bool problem: root.backend !== null && root.backend.syncProblem.length > 0
+        readonly property bool problem: root.syncProblemShown.length > 0
         // A few blocks behind is normal between polls: only a real catch-up reads as syncing.
         readonly property bool syncing: root.backend !== null && root.backend.currentBlockHeight > 0
                                         && root.backend.currentBlockHeight - root.backend.lastSyncedBlock > 10
@@ -576,13 +595,16 @@ Rectangle {
         Layout.alignment: Qt.AlignVCenter
         visible: d.isWalletOpen
         text: qsTr("Wallet") + " · " + (problem ? qsTr("Not syncing")
+                                        : root.walletProving ? qsTr("Proving…")
                                         : syncing ? qsTr("Syncing %1%").arg(percent) : qsTr("Synced"))
-        color: problem ? Theme.palette.error : syncing ? Theme.palette.warning : Theme.palette.success
+        color: problem ? Theme.palette.error
+             : root.walletProving || syncing ? Theme.palette.warning : Theme.palette.success
         HoverHandler { id: walletChipHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: root.currentTab = "balance" }
         ToolTip.visible: walletChipHover.hovered
         ToolTip.delay: 400
-        ToolTip.text: problem ? root.backend.syncProblem
+        ToolTip.text: problem ? root.syncProblemShown
+                    : root.walletProving ? qsTr("Making the proof for your private send. The wallet syncs again when it's done.")
                               : qsTr("Scanned block %1 of %2").arg(root.backend ? root.backend.lastSyncedBlock : 0)
                                                                .arg(root.backend ? root.backend.currentBlockHeight : 0)
     }
@@ -908,7 +930,7 @@ Rectangle {
                 onViewTxInExplorerRequested: (txHash) => root.showInExplorer(function (ex) { ex.navigateTx(txHash) })
                 onViewAccountInExplorerRequested: (id) => root.showInExplorer(function (ex) { ex.navigateAccount(id) })
                 sequencerAddr: backend ? backend.sequencerAddr : ""
-                syncProblem: backend ? backend.syncProblem : ""
+                syncProblem: root.syncProblemShown
                 networkPresets: backend ? [{ name: "Devnet", url: backend.devnetUrl },
                                            { name: "Testnet", url: backend.testnetUrl },
                                            { name: "Localhost", url: backend.localhostUrl }] : []
