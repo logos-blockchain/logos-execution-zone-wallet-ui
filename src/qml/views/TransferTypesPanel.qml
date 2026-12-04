@@ -20,13 +20,14 @@ Item {
     property var publicAccountModel: null
     property var privateAccountModel: null
     property bool transferPending: false
-    // Whether Send first shows the confirm summary (FeeConfirmDialog).
-    property alias previewFee: previewFeeSwitch.checked
+    // The fee is on the form (estimated, refreshed, editable under Advanced), so Send sends
+    // without the confirm dialog.
+    readonly property bool previewFee: false
     // Runs a dry run: (slot, args, feeParamsJson, onResult({ok, report, error})). Set by the
     // app; without it the form shows no estimate and Send works as before.
     property var estimateFee: null
     // The fee choice as fee params for the send, "" for the wallet's defaults (Market).
-    readonly property string feeParams: d.tierParams()
+    readonly property string feeParams: d.feeParamsJson()
 
     // --- Public API: signals out (match backend: transfer_public, transfer_private, transfer_private_owned, transfer_shielded, transfer_shielded_owned, transfer_deshielded) ---
     signal transferPublicRequested(string fromAccountId, string toAddress, string amount)
@@ -91,6 +92,8 @@ Item {
         property string marketFee: ""     // lepta: what Fast tips
         property var estimate: null       // the dry run for the form as it is now
         property bool estimating: false
+        property bool refreshing: false   // a background update; the shown fee stays
+        property bool showAdvanced: false
         property string estimateError: ""
         // The wallet's error code when the estimate failed: 12 insufficient funds, 21 can't
         // cover the fee, 26 would revert. Those stop Send; anything else (a network hiccup)
@@ -112,12 +115,18 @@ Item {
                                                ? Units.subLepta(balanceLepta, totalLepta) : ""
         readonly property bool cantCover: totalLepta.length > 0 && balanceLepta.length > 0
                                           && balanceAfter.length === 0
+        // The least max fee the sequencer accepts for a public send: under it, it refuses.
+        readonly property string leastMaxFee: publicFee && dryRun ? String(dryRun.reserve_at_head || "") : ""
+        readonly property string advMaxFee: Units.toLepta(Units.normalizeInput(advMaxFeeField.text.trim()))
+        readonly property bool maxFeeTooLow: advMaxFee.length > 0 && leastMaxFee.length > 0
+                                             && Units.compareLepta(advMaxFee, leastMaxFee) < 0
         // A send the estimate already knows fails: Send stays off.
-        readonly property bool blocked: revertReason.length > 0 || cantCover
+        readonly property bool blocked: revertReason.length > 0 || cantCover || maxFeeTooLow
                                         || estimateCode === 12 || estimateCode === 21 || estimateCode === 26
         // Ready to send: the form is filled in and the estimate is clean.
-        readonly property bool valid: sendEnabled && !estimating && !blocked
-                                      && (estimate !== null || !root.estimateFee)
+        // The fee is calculated (or there's no estimator to calculate it).
+        readonly property bool feeReady: !estimating && (estimate !== null || !root.estimateFee)
+        readonly property bool valid: sendEnabled && feeReady && !blocked
 
         function tierParams() {
             if (tier === "low") return JSON.stringify({ headroom_blocks: "2" })
@@ -127,6 +136,22 @@ Item {
                 return JSON.stringify(p)
             }
             return ""
+        }
+
+        // The tier, then whatever is typed under Advanced on top of it.
+        function feeParamsJson() {
+            var t = tierParams()
+            var p = t ? JSON.parse(t) : {}
+            if (isPublicTab && advGasLimitField.text.trim().length > 0)
+                p.gas_limit = advGasLimitField.text.trim()
+            if (isPublicTab && advMaxFee.length > 0)
+                p.max_fee = advMaxFee
+            var tip = Units.toLepta(Units.normalizeInput(advTipField.text.trim()))
+            if (tip.length > 0)
+                p.tip = tip
+            if (advHeadroomField.text.trim().length > 0)
+                p.headroom_blocks = advHeadroomField.text.trim()
+            return Object.keys(p).length > 0 ? JSON.stringify(p) : ""
         }
 
         // The backend call Send would make for the form as it is: { slot, args }, or null.
@@ -200,18 +225,23 @@ Item {
     Connections { target: d; function onOwnToChanged() { root.scheduleEstimate() } function onTierChanged() { root.scheduleEstimate() } }
     onTransferPendingChanged: if (!transferPending) scheduleEstimate()
 
-    function runEstimate() {
+    // quiet: a refresh of a fee already shown (the timer, the refresh button): the numbers
+    // stay up and Send stays usable until the new ones arrive.
+    function runEstimate(quiet) {
         var req = d.currentRequest()
         if (!req || !root.estimateFee || root.transferPending) {
             d.estimating = false
+            d.refreshing = false
             return
         }
-        var key = JSON.stringify([req.slot, req.args, d.tier])
-        d.estimating = true
+        var key = JSON.stringify([req.slot, req.args, d.feeParamsJson()])
+        if (quiet && d.estimate !== null) d.refreshing = true
+        else d.estimating = true
         var finish = function (res) {
             var now = d.currentRequest()
-            if (!now || JSON.stringify([now.slot, now.args, d.tier]) !== key) return   // the form moved on
+            if (!now || JSON.stringify([now.slot, now.args, d.feeParamsJson()]) !== key) return   // the form moved on
             d.estimating = false
+            d.refreshing = false
             d.estimate = res.ok ? res.report : null
             d.estimateError = res.ok ? "" : (res.error || "")
             d.estimateCode = res.ok ? 0 : (res.code || -1)
@@ -221,11 +251,22 @@ Item {
             root.estimateFee(req.slot, req.args, "", function (m) {
                 if (m.ok && m.report && m.report.dry_run)
                     d.marketFee = String(m.report.dry_run.fee_at_head || "")
-                root.estimateFee(req.slot, req.args, d.tierParams(), finish)
+                key = JSON.stringify([req.slot, req.args, d.feeParamsJson()])   // now with the tip
+                root.estimateFee(req.slot, req.args, d.feeParamsJson(), finish)
             })
         } else {
-            root.estimateFee(req.slot, req.args, d.tierParams(), finish)
+            root.estimateFee(req.slot, req.args, d.feeParamsJson(), finish)
         }
+    }
+
+    // Fees move with every block: refresh what is shown, like other wallets do.
+    Timer {
+        id: feeRefreshTimer
+        interval: 15000
+        repeat: true
+        running: !!root.estimateFee && d.estimate !== null && !d.estimating && !d.refreshing
+                 && !root.transferPending && root.visible
+        onTriggered: root.runEstimate(true)
     }
 
     // Max: everything but what the fee holds, priced for this recipient and fee choice.
@@ -237,7 +278,7 @@ Item {
             return
         }
         d.estimating = true
-        root.estimateFee(req.slot, req.args, d.tierParams(), function (res) {
+        root.estimateFee(req.slot, req.args, d.feeParamsJson(), function (res) {
             d.estimating = false
             var f = res.ok && res.report ? res.report.fee : null
             if (!f) { d.estimateError = res.error || ""; return }
@@ -511,16 +552,34 @@ Item {
                 }
             }
 
-            LogosText {
-                objectName: "lezSendFeeLine"
+            RowLayout {
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                text: d.estimating ? qsTr("Estimating…")
-                    : d.feeLepta.length > 0 ? qsTr("≈ %1").arg(Units.format(d.feeLepta))
-                    : d.sendEnabled ? "" : qsTr("Shown once To and Amount are filled in.")
-                visible: text.length > 0
-                color: d.feeLepta.length > 0 && !d.estimating ? Theme.palette.text : Theme.palette.textSecondary
-                font.pixelSize: Theme.typography.secondaryText
+                spacing: Theme.spacing.small
+                LogosText {
+                    objectName: "lezSendFeeLine"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: d.estimating ? qsTr("Estimating…")
+                        : d.feeLepta.length > 0 ? qsTr("≈ %1").arg(Units.format(d.feeLepta))
+                        : d.sendEnabled ? "" : qsTr("Shown once To and Amount are filled in.")
+                    visible: text.length > 0
+                    color: d.feeLepta.length > 0 && !d.estimating && !d.refreshing ? Theme.palette.text
+                                                                                   : Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+                LogosIconButton {
+                    objectName: "lezFeeRefresh"
+                    visible: d.feeLepta.length > 0 || d.estimateError.length > 0
+                    enabled: !d.estimating && !d.refreshing && !root.transferPending
+                    flat: true; size: 24; iconSize: 13
+                    iconSource: LogosIcons.refresh
+                    onClicked: root.runEstimate(true)
+                    LogosToolTip {
+                        text: qsTr("Refresh the fee. It also updates every 15 seconds.")
+                        visible: parent.hovered
+                        delay: 400
+                    }
+                }
             }
             LogosText {
                 objectName: "lezSendTotalLine"
@@ -570,19 +629,101 @@ Item {
                 visible: text.length > 0 && !d.estimating
                 wrapMode: Text.WordWrap
                 text: d.revertReason.length > 0 ? qsTr("This send would fail: %1").arg(d.revertReason)
+                    : d.maxFeeTooLow ? qsTr("Pay at most is below the least the sequencer accepts (%1).").arg(Units.format(d.leastMaxFee))
                     : d.cantCover ? qsTr("Not enough to cover the amount and the fee.")
                     : d.estimateError
                 color: Theme.palette.error
                 font.pixelSize: Theme.typography.secondaryText
             }
-        }
 
-        // Upstream's fee review (dry run, then the fee to confirm or adjust), on by default.
-        LogosSwitch {
-            id: previewFeeSwitch
-            objectName: "previewFeeSwitch"
-            text: qsTr("Confirm before sending")
-            checked: true
+            LogosButton {
+                objectName: "lezFeeAdvancedToggle"
+                Layout.alignment: Qt.AlignLeft
+                compact: true
+                text: d.showAdvanced ? qsTr("Advanced ▾") : qsTr("Advanced ▸")
+                onClicked: d.showAdvanced = !d.showAdvanced
+            }
+
+            // The fee's parameters, in plain words; empty keeps what the choice above sets.
+            // The placeholders show what the estimate used.
+            GridLayout {
+                objectName: "lezFeeAdvanced"
+                Layout.fillWidth: true
+                visible: d.showAdvanced
+                columns: 2
+                columnSpacing: Theme.spacing.medium
+                rowSpacing: Theme.spacing.small
+
+                LogosText {
+                    visible: d.isPublicTab
+                    text: qsTr("Gas limit")
+                    color: Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+                LogosTextField {
+                    id: advGasLimitField
+                    objectName: "lezFeeGasLimit"
+                    visible: d.isPublicTab
+                    Layout.fillWidth: true
+                    placeholderText: d.fee && d.fee.gas_limit !== undefined ? String(d.fee.gas_limit) : ""
+                    validator: RegularExpressionValidator { regularExpression: /^[0-9]*$/ }
+                    onTextChanged: root.scheduleEstimate()
+                }
+
+                LogosText {
+                    visible: d.isPublicTab
+                    text: qsTr("Pay at most (%1)").arg(Units.SYMBOL)
+                    color: Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+                LogosTextField {
+                    id: advMaxFeeField
+                    objectName: "lezFeeMaxFee"
+                    visible: d.isPublicTab
+                    Layout.fillWidth: true
+                    placeholderText: d.fee && d.fee.max_fee ? Units.formatPlain(String(d.fee.max_fee)) : ""
+                    validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
+                    onTextChanged: root.scheduleEstimate()
+                }
+
+                LogosText {
+                    text: qsTr("Tip to the block producer (%1)").arg(Units.SYMBOL)
+                    color: Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+                LogosTextField {
+                    id: advTipField
+                    objectName: "lezFeeTip"
+                    Layout.fillWidth: true
+                    placeholderText: d.fee && d.fee.tip !== undefined ? Units.formatPlain(String(d.fee.tip)) : ""
+                    validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
+                    onTextChanged: root.scheduleEstimate()
+                }
+
+                LogosText {
+                    text: qsTr("Cover fee rises for (blocks)")
+                    color: Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+                LogosTextField {
+                    id: advHeadroomField
+                    objectName: "lezFeeHeadroom"
+                    Layout.fillWidth: true
+                    placeholderText: d.dryRun && d.dryRun.headroom_blocks !== undefined ? String(d.dryRun.headroom_blocks) : ""
+                    validator: RegularExpressionValidator { regularExpression: /^[0-9]*$/ }
+                    onTextChanged: root.scheduleEstimate()
+                }
+
+                LogosText {
+                    Layout.columnSpan: 2
+                    Layout.fillWidth: true
+                    visible: d.leastMaxFee.length > 0
+                    wrapMode: Text.WordWrap
+                    text: qsTr("The sequencer accepts at least %1 as Pay at most.").arg(Units.format(d.leastMaxFee))
+                    color: Theme.palette.textTertiary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+            }
         }
 
         LogosButton {
@@ -591,7 +732,8 @@ Item {
             // Off and saying so from the press until there is a result to show.
             text: root.transferPending ? qsTr("Sending…") : qsTr("Send")
             font.pixelSize: Theme.typography.secondaryText
-            enabled: d.sendEnabled && !d.blocked
+            // Off until the fee is calculated, and while it shows a problem.
+            enabled: d.sendEnabled && d.feeReady && !d.blocked
             // Primary once the form is filled in and the estimate is clean.
             variant: d.valid ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
             onClicked: {
