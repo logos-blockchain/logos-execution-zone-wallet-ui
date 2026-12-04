@@ -41,7 +41,7 @@ Item {
             return "Sequencer failed to start: " + page.syncError
                  + "\nOpen Settings to fix the configuration.";
         if (page.syncState === "Syncing" || page.syncState === "Starting")
-            return "Sequencer is syncing, please wait…";
+            return "Reading the LEZ chain from your node.\nBlocks appear when it catches up; the first time takes a few minutes.";
         if (page.syncState === "CaughtUp")
             return "No blocks indexed yet.";
         return "No sequencer running.\nOpen Settings to configure and start it.";

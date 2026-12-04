@@ -40,6 +40,8 @@ namespace {
     constexpr int kAutoStartRetries = 45;
     // Polls between attempts to start again after a failed start, such as one made before the node was up.
     constexpr int kFailedStartRetryPolls = 5;
+    // Polls between checks that the Blockchain node answers (a local HTTP GET).
+    constexpr int kNodeProbePolls = 3;
     // Above this gap we rebuild the feed from the backend rather than fetch every
     // missing block one by one.
     constexpr quint64 kGapRebuildThreshold = 8;
@@ -710,6 +712,8 @@ void ExplorerService::publishSyncStatus(const SyncStatus& parsed) {
     status.insert(QStringLiteral("replayedSlot"), static_cast<qulonglong>(parsed.replayedSlot));
     status.insert(QStringLiteral("targetSlot"), static_cast<qulonglong>(parsed.targetSlot));
     status.insert(QStringLiteral("error"), errorMsg);
+    status.insert(QStringLiteral("nodeReachable"), m_nodeReachable);
+    status.insert(QStringLiteral("nodeUrl"), m_nodeUrl);
     setSyncStatus(status);
 
     // Keep the legacy health indicator in step with the richer status. Stalled
@@ -734,6 +738,10 @@ void ExplorerService::pollTip() {
         statusJson = m_modules->lez_core.getStatus();
         const bool online = applySyncStatus(statusJson);
         tip = online ? m_modules->lez_core.getLastFinalizedBlockId().trimmed().toULongLong() : 0;
+        if (++m_pollsSinceProbe >= kNodeProbePolls) {
+            m_pollsSinceProbe = 0;
+            probeNode();
+        }
     } else {
         tip = applyBlockIdStatus(srcGetLastFinalizedBlockId());
         // An indexer says how it's doing (CaughtUp, Syncing, Stalled...): show that, not the
@@ -966,6 +974,12 @@ bool ExplorerService::normalizeConfigFile() {
         bc.insert(QStringLiteral("channel_id"), before.value(QStringLiteral("channel_id")));
     for (const QString& key : bc.keys())
         if (!bedrock.contains(key)) bc.remove(key);
+    // Builds before the testnet default saved devnet's channel 01…01. On a testnet node that
+    // channel holds no LEZ blocks: the follower logs "NotABlock" for every inscription and never
+    // catches up. Move exactly that old default to testnet's LEZ channel 04…04.
+    if (bc.value(QStringLiteral("channel_id")).toString()
+        == QLatin1String("0101010101010101010101010101010101010101010101010101010101010101"))
+        bc.insert(QStringLiteral("channel_id"), QStringLiteral("0404040404040404040404040404040404040404040404040404040404040404"));
     obj.insert(QStringLiteral("bedrock_config"), bc);
 
     if (!obj.contains(QStringLiteral("retry_pending_blocks_timeout")))
@@ -1025,7 +1039,13 @@ bool ExplorerService::startSequencerFromFile() {
     // as a follower doesn't create the channel. No wait_for_channel: a missing channel fails
     // fast, and pollTip starts again after a failed start.
     m_modules->lez_core.stop_sequencer();
-    const QJsonObject overrides{{QStringLiteral("config"), configFilePath()}};
+    // The Explorer reads through lez_core, never through the follower's RPC server, so let
+    // the kernel pick its port: the default 127.0.0.1:3040 is where a local LEZ sequencer
+    // (the wallet's "Local" network) listens, and a second Basecamp's Explorer would clash.
+    const QJsonObject overrides{
+        {QStringLiteral("config"), configFilePath()},
+        {QStringLiteral("rpc_listen_address"), QStringLiteral("127.0.0.1:0")},
+    };
     const qlonglong code = m_modules->lez_core.start_sequencer(QString(), compactJson(overrides));
     if (code != 0) {
         // Code 4 covers a bad config and an unreachable node alike, so only a refused config gets its own message.
@@ -1036,6 +1056,44 @@ bool ExplorerService::startSequencerFromFile() {
     }
     m_lastStartError.clear();
     return true;
+}
+
+QString ExplorerService::nodeUrlFromConfig() const {
+    const QJsonDocument doc = QJsonDocument::fromJson(readConfigFile().toUtf8());
+    QString url = doc.object()
+                      .value(QStringLiteral("bedrock_config")).toObject()
+                      .value(QStringLiteral("node_url")).toString().trimmed();
+    while (url.endsWith(QLatin1Char('/')))
+        url.chop(1);
+    return url;
+}
+
+void ExplorerService::probeNode() {
+    if (m_probeInFlight)
+        return;
+    const QString url = nodeUrlFromConfig();
+    if (url.isEmpty())
+        return;
+    m_nodeUrl = url;
+    if (!m_net)
+        m_net = new QNetworkAccessManager(this);
+    QNetworkRequest req(QUrl(url + QStringLiteral("/cryptarchia/info")));
+    req.setTransferTimeout(2000);
+    m_probeInFlight = true;
+    QNetworkReply* reply = m_net->get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        m_probeInFlight = false;
+        // Any HTTP answer means a node is listening there; only no answer at all is "offline".
+        const bool reachable = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid();
+        reply->deleteLater();
+        if (reachable == m_nodeReachable && m_syncStatus.value(QStringLiteral("nodeUrl")).toString() == m_nodeUrl)
+            return;
+        m_nodeReachable = reachable;
+        QVariantMap status = m_syncStatus;
+        status.insert(QStringLiteral("nodeReachable"), reachable);
+        status.insert(QStringLiteral("nodeUrl"), m_nodeUrl);
+        setSyncStatus(status);
+    });
 }
 
 bool ExplorerService::savedConfigAccepted() {

@@ -495,25 +495,105 @@ Rectangle {
     }
     // ---- Tabs, by key. Unlocked: the app's six; on the way in: back to the wallet, or Explorer.
     property string currentTab: "wallet"
-    // Narrow window (a phone, or a thin panel): the chip goes under the subtitle.
-    readonly property bool narrow: width < 560
+    // The header's chips: the network, then the wallet and the Explorer, which sync
+    // separately (the wallet against the network, the Explorer through the local Blockchain
+    // node). Beside the title, or under the subtitle when the window is too narrow for all three.
+    readonly property bool narrow: width < 760
+    readonly property var explorerStatus: root.backend && root.backend.explorerSyncStatus
+                                          ? root.backend.explorerSyncStatus : ({})
+    readonly property bool explorerNodeOffline: explorerStatus.nodeReachable === false
+
     component NetworkChip: LogosBadge {
-        id: networkChip
         readonly property string name: root.networkNameOf(root.backend ? root.backend.sequencerAddr : "")
-        readonly property bool problem: root.backend !== null && root.backend.syncProblem.length > 0
-        readonly property bool syncing: root.backend !== null && root.backend.currentBlockHeight > 0
-                                        && root.backend.currentBlockHeight - root.backend.lastSyncedBlock > 10
-        // A few blocks behind is normal between polls: only a real catch-up reads as syncing.
         Layout.alignment: Qt.AlignVCenter
         visible: d.isWalletOpen && name.length > 0
-        text: name + " · " + (problem ? qsTr("Not syncing") : syncing ? qsTr("Syncing") : qsTr("Synced"))
-        color: problem ? Theme.palette.error : syncing ? Theme.palette.warning : Theme.palette.accentOrange
+        text: name
+        color: Theme.palette.accentOrange
         HoverHandler { id: networkChipHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: root.currentTab = "settings" }
         ToolTip.visible: networkChipHover.hovered
         ToolTip.delay: 400
-        ToolTip.text: (root.backend ? root.backend.sequencerAddr : "")
-                      + (root.backend && root.backend.syncProblem.length ? "\n" + root.backend.syncProblem : "")
+        ToolTip.text: root.backend ? root.backend.sequencerAddr : ""
+    }
+
+    component WalletChip: LogosBadge {
+        readonly property bool problem: root.backend !== null && root.backend.syncProblem.length > 0
+        // A few blocks behind is normal between polls: only a real catch-up reads as syncing.
+        readonly property bool syncing: root.backend !== null && root.backend.currentBlockHeight > 0
+                                        && root.backend.currentBlockHeight - root.backend.lastSyncedBlock > 10
+        readonly property int percent: root.backend && root.backend.currentBlockHeight > 0
+            ? Math.min(99, Math.floor(100 * root.backend.lastSyncedBlock / root.backend.currentBlockHeight)) : 0
+        Layout.alignment: Qt.AlignVCenter
+        visible: d.isWalletOpen
+        text: qsTr("Wallet") + " · " + (problem ? qsTr("Not syncing")
+                                        : syncing ? qsTr("Syncing %1%").arg(percent) : qsTr("Synced"))
+        color: problem ? Theme.palette.error : syncing ? Theme.palette.warning : Theme.palette.textSecondary
+        HoverHandler { id: walletChipHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: root.currentTab = "balance" }
+        ToolTip.visible: walletChipHover.hovered
+        ToolTip.delay: 400
+        ToolTip.text: problem ? root.backend.syncProblem
+                              : qsTr("Scanned block %1 of %2").arg(root.backend ? root.backend.lastSyncedBlock : 0)
+                                                               .arg(root.backend ? root.backend.currentBlockHeight : 0)
+    }
+
+    component ExplorerChip: LogosBadge {
+        readonly property string phase: root.explorerStatus.state || "Starting"
+        readonly property bool offline: root.explorerNodeOffline
+        readonly property bool failed: !offline && (phase === "Error" || phase === "Stalled"
+                                                    || (phase === "Stopped" && !!root.explorerStatus.error))
+        readonly property real target: Number(root.explorerStatus.targetSlot || 0)
+        readonly property int percent: target > 0
+            ? Math.min(99, Math.floor(100 * Number(root.explorerStatus.replayedSlot || 0) / target)) : 0
+        Layout.alignment: Qt.AlignVCenter
+        text: qsTr("Explorer") + " · " + (offline ? qsTr("Node offline")
+                                          : failed ? qsTr("Not running")
+                                          : phase === "CaughtUp" ? qsTr("Up to date")
+                                          : phase === "Syncing" ? (target > 0 ? qsTr("Syncing %1%").arg(percent)
+                                                                               : qsTr("Syncing"))
+                                          : phase === "Stopped" ? qsTr("Not running")
+                                          : qsTr("Starting"))
+        color: offline || failed ? Theme.palette.error
+             : phase === "CaughtUp" ? Theme.palette.textSecondary : Theme.palette.warning
+        HoverHandler { id: explorerChipHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler {
+            onTapped: {
+                if (root.explorerNodeOffline) {
+                    nodeOfflineDialog.open()
+                } else {
+                    root.currentTab = "explorer"
+                }
+            }
+        }
+        ToolTip.visible: explorerChipHover.hovered
+        ToolTip.delay: 400
+        ToolTip.text: offline ? qsTr("The Blockchain node isn't answering. Click for help.")
+                              : qsTr("The Explorer reads the chain through your Blockchain node.")
+    }
+
+    // The three chips in a row beside the title, or wrapping under it on a narrow window.
+    component StatusChips: RowLayout {
+        property string tag: ""
+        spacing: Theme.spacing.small
+        NetworkChip { objectName: "lezNetworkChip" + parent.tag }
+        WalletChip { objectName: "lezWalletChip" + parent.tag }
+        ExplorerChip { objectName: "lezExplorerChip" + parent.tag }
+    }
+    component StatusChipsFlow: Flow {
+        property string tag: ""
+        spacing: Theme.spacing.small
+        NetworkChip { objectName: "lezNetworkChip" + parent.tag }
+        WalletChip { objectName: "lezWalletChip" + parent.tag }
+        ExplorerChip { objectName: "lezExplorerChip" + parent.tag }
+    }
+
+    NodeOfflineDialog {
+        id: nodeOfflineDialog
+        nodeUrl: root.explorerStatus.nodeUrl || ""
+        onOpenBlockchainAppRequested: {
+            if (typeof logos !== "undefined" && typeof logos.request === "function")
+                logos.request("basecamp.apps.launch", { app: "blockchain_ui" }, function (res) {})
+        }
     }
 
 
@@ -583,22 +663,23 @@ Rectangle {
                     color: Theme.palette.textSecondary
                     font.pixelSize: Theme.typography.secondaryText
                 }
-                NetworkChip {
-                    objectName: "networkChipNarrow"
-                    Layout.topMargin: Theme.spacing.small
-                    visible: root.narrow && d.isWalletOpen && name.length > 0
-                }
             }
 
             Item { Layout.fillWidth: true }
 
-            // The network chip, as in the other wallet apps: beside the title, or under the
+            // The chips, as in the other wallet apps: beside the title, or under the
             // subtitle on a narrow window.
-            NetworkChip {
-                objectName: "networkChip"
+            StatusChips {
                 Layout.alignment: Qt.AlignVCenter
-                visible: !root.narrow && d.isWalletOpen && name.length > 0
+                visible: !root.narrow
             }
+        }
+
+        // On a narrow window the chips get their own row under the title, and wrap.
+        StatusChipsFlow {
+            tag: "Narrow"
+            Layout.fillWidth: true
+            visible: root.narrow
         }
 
         LogosTabBar {
