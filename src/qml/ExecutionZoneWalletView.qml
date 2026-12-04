@@ -666,8 +666,10 @@ Rectangle {
                 onExploreRequested: root.showInExplorer(function (ex) { ex.goHome() })
                 onDefaultPathsWanted: {
                     if (!backend) return
-                    logos.watch(backend.defaultWalletDirectory(),
-                        function(dir) { if (dir) onboarding.offerDefaultPaths(dir) },
+                    logos.watch(backend.defaultWalletFiles(),
+                        function(files) {
+                            if (files && files.length === 2) onboarding.offerDefaultPaths(files[0], files[1])
+                        },
                         function(error) {})
                 }
 

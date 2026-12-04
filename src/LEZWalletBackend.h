@@ -40,7 +40,6 @@ public slots:
     void refreshBalances() override;
     QString getPublicAccountKey(QString accountIdHex) override;
     QString getPrivateAccountKeys(QString accountIdHex) override;
-    QString getChannelId() override;
     bool syncToBlock(quint64 blockId) override;
     QString transferPublic(QString fromHex, QString toHex, QString amountStr, QString feeParamsJson, bool dryRun) override;
     QString transferPrivate(QString fromHex, QString toHex, QString amountStr, QString feeParamsJson, bool dryRun) override;
@@ -52,7 +51,7 @@ public slots:
     QString createNew(QString password, QString sequencerAddr) override;
     QString openExisting(QString configPath, QString storagePath, QString password) override;
     QString unlockSaved(QString password) override;
-    QString defaultWalletDirectory() override;
+    QStringList defaultWalletFiles() override;
     void copyToClipboard(QString text) override;
     bool checkLabelAvailable(QString label) override;
     QString addLabel(QString label, QString accountIdHex, bool isPublic) override;
