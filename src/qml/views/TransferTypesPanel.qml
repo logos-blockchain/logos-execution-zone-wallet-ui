@@ -1,18 +1,20 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
 import Logos.Icons
+import Logos.Layouts
 
 import "../controls"
 import "../Base58.js" as Base58
 import "../Format.js" as Format
 import "../Units.js" as Units
 
-// Send: the transfer type (which also teaches the four kinds LEZ has), then From, To and
-// Amount, each on its own panel, then Send.
+// Send: the transfer type (which also teaches the four kinds LEZ has), then From, To,
+// Amount and the network fee as design-system form fields, then Send.
 Item {
     id: root
 
@@ -22,16 +24,11 @@ Item {
     property bool transferPending: false
     // A private send makes a proof first, for minutes: the button says so and counts the time.
     property bool transferProving: false
-    property int pendingSeconds: 0
     Timer {
         interval: 1000
         repeat: true
         running: root.transferPending
-        onTriggered: root.pendingSeconds += 1
-    }
-    function clock(sec) {
-        var m = Math.floor(sec / 60), s = sec % 60
-        return m + ":" + (s < 10 ? "0" : "") + s
+        onTriggered: d.pendingSeconds += 1
     }
     // The fee is on the form (estimated, refreshed, editable under Advanced), so Send sends
     // without the confirm dialog.
@@ -67,12 +64,15 @@ Item {
         })
     }
 
-    readonly property int fromFilterCount: fromCombo.count
-    // The selected type pill's text size, which the form labels (and Bridge's) take.
-    readonly property int labelPixelSize: transferTypeBar.font.pixelSize
-
     QtObject {
         id: d
+        // Seconds since the send in flight was pressed, for the button's clock.
+        property int pendingSeconds: 0
+        function clock(sec) {
+            var m = Math.floor(sec / 60), s = sec % 60
+            return m + ":" + (s < 10 ? "0" : "") + s
+        }
+        readonly property int fromFilterCount: fromCombo.count
         readonly property bool isPublicTab: transferTypeBar.currentIndex === 0
         readonly property bool isPrivateTab: transferTypeBar.currentIndex === 1
         readonly property bool isShieldedTab: transferTypeBar.currentIndex === 2
@@ -81,11 +81,10 @@ Item {
         readonly property bool fromPrivate: isPrivateTab || isDeshieldedTab
         readonly property bool toPrivate: isPrivateTab || isShieldedTab
 
-        // One of your own accounts picked as the recipient (hex), with its name for the field.
+        // One of your own accounts picked as the recipient (hex).
         property string ownTo: ""
-        property string ownToName: ""
 
-        readonly property string fromId: root.fromFilterCount > 0 && fromCombo.currentIndex >= 0
+        readonly property string fromId: d.fromFilterCount > 0 && fromCombo.currentIndex >= 0
                                          ? (fromCombo.currentValue ?? "")
                                          : Base58.decode(manualFromField.text.trim())
         readonly property string typed: toField.text.trim()
@@ -200,17 +199,19 @@ Item {
             return { slot: slot, args: [fromId, to, amount] }
         }
 
+        // My accounts lists the to-kind's accounts; the sender is among them when both
+        // sides are the same kind, and is left out of the menu.
+        readonly property bool senderListed: fromPrivate === toPrivate && fromId.length > 0
+        readonly property int ownChoices: ownAccounts.count - (senderListed ? 1 : 0)
+
+        // A picked account shows as "Name · short address", read-only, with the clear button.
         function clearTo() {
             ownTo = ""
-            ownToName = ""
-            toField.readOnly = false
             toField.text = ""
         }
         function pickOwn(accountId, name) {
             ownTo = accountId
-            ownToName = name
             toField.text = name + "  ·  " + Format.shortenMiddle(Base58.encode(accountId))
-            toField.readOnly = true
         }
 
         // Private and shielded transfers to someone else are made out to their keys:
@@ -256,7 +257,7 @@ Item {
     Connections { target: fromCombo; function onCurrentValueChanged() { root.scheduleEstimate() } }
     Connections { target: d; function onOwnToChanged() { root.scheduleEstimate() } function onTierChanged() { root.scheduleEstimate() } }
     onTransferPendingChanged: {
-        if (transferPending) { pendingSeconds = 0; return }
+        if (transferPending) { d.pendingSeconds = 0; return }
         // The result is applied right after the pending flag drops: read it once it's in.
         if (d.awaitingResult) Qt.callLater(root.finishSend)
         scheduleEstimate()
@@ -363,7 +364,7 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        spacing: Theme.spacing.medium
+        spacing: Theme.spacing.large
 
         // Transfer type toggle — pill-shaped, so this secondary row reads as a
         // level below the underlined section bar above it.
@@ -394,36 +395,39 @@ Item {
         }
 
         // From: your accounts of the type's sending kind, or an ID typed in when there are none.
-        FieldBlock {
+        LogosFormField {
+            Layout.fillWidth: true
             // Locked to the send in flight while it runs.
             enabled: !root.transferPending
             label: qsTr("From")
-            labelPixelSize: transferTypeBar.font.pixelSize
-
-            LogosTextField {
-                id: manualFromField
-                Layout.fillWidth: true
-                placeholderText: qsTr("Paste or type from account ID")
-                visible: root.fromFilterCount === 0
-                Component.onCompleted: backgroundItem.color = Theme.palette.backgroundInset
-            }
 
             AccountComboBox {
                 id: fromCombo
                 objectName: "lezSendFrom"
                 Layout.fillWidth: true
                 model: d.fromPrivate ? root.privateAccountModel : root.publicAccountModel
-                visible: root.fromFilterCount > 0
+                visible: d.fromFilterCount > 0
+            }
+
+            LogosTextField {
+                id: manualFromField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Paste or type from account ID")
+                visible: d.fromFilterCount === 0
             }
         }
 
         // To: paste someone's address (or keys), or pick one of your own accounts. Either way
-        // one recipient, cleared with the round x.
-        FieldBlock {
+        // one recipient, cleared with the x.
+        LogosFormField {
+            Layout.fillWidth: true
             // Locked to the send in flight while it runs.
             enabled: !root.transferPending
             label: qsTr("To")
-            labelPixelSize: transferTypeBar.font.pixelSize
+            error: d.toPrivate && d.ownTo.length === 0 && d.typed.length > 0 && !d.toValid
+                   ? qsTr("Paste the recipient's keys, as Copy keys on their private account gives "
+                          + "them. A private account's address can't be paid.")
+                   : ""
 
             // The field and My accounts side by side; stacked when there isn't room for both.
             GridLayout {
@@ -437,30 +441,24 @@ Item {
                     id: toField
                     objectName: "lezSendTo"
                     Layout.fillWidth: true
+                    readOnly: d.ownTo.length > 0
                     onTextChanged: root.scheduleEstimate()
-                    rightPadding: clearTo.visible ? clearTo.width + 16 : 12
+                    rightPadding: clearTo.visible ? clearTo.width + Theme.spacing.medium : Theme.spacing.medium
                     placeholderText: d.toPrivate ? qsTr("Recipient's keys")
                                                  : qsTr("Recipient's address")
-                    Component.onCompleted: backgroundItem.color = Theme.palette.backgroundInset
 
-                    // The round x: back to an empty field.
-                    Rectangle {
+                    LogosIconButton {
                         id: clearTo
                         objectName: "lezSendToClear"
-                        visible: toField.text.length > 0
                         anchors.right: parent.right
-                        anchors.rightMargin: 10
+                        anchors.rightMargin: Theme.spacing.small
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 20; height: 20; radius: 10
-                        color: clearHover.hovered ? Theme.palette.backgroundButton : Theme.palette.backgroundTertiary
-                        LogosIcon {
-                            anchors.centerIn: parent
-                            width: 10; height: 10
-                            source: LogosIcons.close
-                            color: Theme.palette.text
-                        }
-                        HoverHandler { id: clearHover; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: d.clearTo() }
+                        visible: toField.text.length > 0
+                        flat: true
+                        size: Theme.size.controlXSmall
+                        iconSize: Theme.size.iconSmall
+                        iconSource: LogosIcons.close
+                        onClicked: d.clearTo()
                     }
                 }
 
@@ -469,132 +467,79 @@ Item {
                     objectName: "lezSendMyAccounts"
                     Layout.fillWidth: toRow.columns === 1
                     text: qsTr("My accounts")
-                    enabled: ownList.count > 0
-                    onClicked: ownPopup.open()
+                    enabled: d.ownChoices > 0
+                    onClicked: ownAccountsMenu.popupUnder(toField)
                 }
-            }
-
-            LogosText {
-                Layout.fillWidth: true
-                visible: d.toPrivate && d.ownTo.length === 0 && d.typed.length > 0 && !d.toValid
-                text: qsTr("Paste the recipient's keys, as Copy keys on their private account gives "
-                           + "them. A private account's address can't be paid.")
-                font.pixelSize: Theme.typography.secondaryText
-                color: Theme.palette.error
-                wrapMode: Text.WordWrap
             }
 
             // Your accounts that can receive this type, without the one sending.
-            Popup {
-                id: ownPopup
-                // Under the field and its button, as wide as both.
-                parent: toRow
-                y: toRow.height + 4
-                width: toRow.width
-                padding: 4
-                background: Rectangle {
-                    radius: 6
-                    color: Theme.palette.backgroundSecondary
-                    border.color: Theme.palette.border
-                }
-                contentItem: ListView {
-                    id: ownList
-                    implicitHeight: Math.min(contentHeight, 300)
-                    clip: true
+            LogosMenu {
+                id: ownAccountsMenu
+                // As wide as the field it opens under, so the addresses have room.
+                width: toField.width
+                Instantiator {
+                    id: ownAccounts
                     model: d.toPrivate ? root.privateAccountModel : root.publicAccountModel
-                    delegate: ItemDelegate {
-                        id: ownOption
+                    delegate: LogosMenuItem {
+                        id: ownItem
                         required property var model
-                        readonly property bool isSender: model.accountId === d.fromId
-                        width: ListView.view.width
-                        visible: !isSender
-                        height: isSender ? 0 : implicitHeight
-                        leftPadding: Theme.spacing.medium
-                        rightPadding: Theme.spacing.medium
-                        background: Rectangle {
-                            color: ownOption.hovered ? Theme.palette.backgroundTertiary : "transparent"
-                            radius: 4
-                        }
-                        contentItem: RowLayout {
-                            spacing: Theme.spacing.small
-                            LogosText {
-                                text: fromCombo.nameFor(ownOption.model.name, ownOption.model.accountId)
-                                textFormat: Text.PlainText
-                            }
-                            LogosText {
-                                text: Format.shortenMiddle(Base58.encode(ownOption.model.accountId || ""))
-                                color: Theme.palette.textSecondary
-                                font.family: Theme.typography.mono
-                                font.pixelSize: Theme.typography.secondaryText
-                            }
-                            Item { Layout.fillWidth: true }
-                            LogosText {
-                                text: ownOption.model.balance ? Units.format(ownOption.model.balance) : "—"
-                                color: Theme.palette.primary
-                                font.pixelSize: Theme.typography.secondaryText
-                            }
-                        }
-                        onClicked: {
-                            d.pickOwn(ownOption.model.accountId,
-                                      fromCombo.nameFor(ownOption.model.name, ownOption.model.accountId))
-                            ownPopup.close()
-                        }
+                        readonly property string accountId: ownItem.model.accountId || ""
+                        readonly property string name: fromCombo.nameFor(ownItem.model.name, ownItem.accountId)
+                        visible: ownItem.accountId !== d.fromId
+                        height: visible ? implicitHeight : 0
+                        text: ownItem.name + "  ·  " + Format.shortenMiddle(Base58.encode(ownItem.accountId))
+                        onTriggered: d.pickOwn(ownItem.accountId, ownItem.name)
+                    }
+                    onObjectAdded: function (index, object) {
+                        ownAccountsMenu.insertItem(index, object)
+                    }
+                    onObjectRemoved: function (index, object) {
+                        ownAccountsMenu.removeItem(object)
                     }
                 }
             }
         }
 
         // Amount, with the token named inside the field and what the sender has under it.
-        FieldBlock {
+        LogosFormField {
+            Layout.fillWidth: true
             // Locked to the send in flight while it runs.
             enabled: !root.transferPending
             label: qsTr("Amount")
-            labelPixelSize: transferTypeBar.font.pixelSize
-
-            LogosTextField {
-                id: amountField
-                objectName: "lezSendAmount"
-                Layout.fillWidth: true
-                rightPadding: unitLabel.implicitWidth + 24
-                // Follows the locale too: the validator refuses the other
-                // separator, so a hardcoded "0.00" would show an example the
-                // field will not accept wherever ',' is the decimal point.
-                placeholderText: "0" + Qt.locale().decimalPoint + "00"
-                validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
-                Component.onCompleted: backgroundItem.color = Theme.palette.backgroundInset
-                onTextChanged: root.scheduleEstimate()
-
-                LogosText {
-                    id: unitLabel
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: Units.SYMBOL
-                    color: Theme.palette.textSecondary
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-            }
+            help: fromCombo.visible && fromCombo.currentBalance.length > 0
+                  ? qsTr("%1 available").arg(Units.format(fromCombo.currentBalance)) : ""
 
             RowLayout {
                 objectName: "lezSendAvailable"
-                visible: fromCombo.visible && fromCombo.currentBalance.length > 0
-                spacing: 4
-                LogosText {
-                    text: Units.format(fromCombo.currentBalance)
-                    color: Theme.palette.primary
-                    font.pixelSize: Theme.typography.secondaryText
+                spacing: Theme.spacing.small
+
+                LogosTextField {
+                    id: amountField
+                    objectName: "lezSendAmount"
+                    Layout.fillWidth: true
+                    rightPadding: unitLabel.implicitWidth + 2 * Theme.spacing.medium
+                    // Follows the locale too: the validator refuses the other
+                    // separator, so a hardcoded "0.00" would show an example the
+                    // field will not accept wherever ',' is the decimal point.
+                    placeholderText: "0" + Qt.locale().decimalPoint + "00"
+                    validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
+                    onTextChanged: root.scheduleEstimate()
+
+                    LogosText {
+                        id: unitLabel
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacing.medium
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Units.SYMBOL
+                        color: Theme.palette.textSecondary
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
                 }
-                LogosText {
-                    text: qsTr("available")
-                    color: Theme.palette.textSecondary
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-                Item { Layout.fillWidth: true }
+
                 LogosButton {
                     objectName: "lezSendMax"
                     visible: !!root.estimateFee
                     enabled: !root.transferPending && !d.estimating
-                    compact: true
                     text: qsTr("Max")
                     onClicked: root.fillMax()
                 }
@@ -602,203 +547,206 @@ Item {
         }
 
         // The fee: a choice like the Ethereum wallet's, then what this send costs, estimated by
-        // a dry run as the form is filled in, and anything that would stop it.
-        FieldBlock {
+        // a dry run as the form is filled in; anything that would stop it is the field's error.
+        LogosFormField {
+            objectName: "lezSendFeeBlock"
+            Layout.fillWidth: true
             // Locked to the send in flight while it runs.
             enabled: !root.transferPending
-            objectName: "lezSendFeeBlock"
             label: qsTr("Network fee")
-            labelPixelSize: transferTypeBar.font.pixelSize
             visible: !!root.estimateFee
+            // Ours first, in plain words; the sequencer's own reason only when we have none.
+            error: d.estimating ? ""
+                 : d.cantCover
+                   ? (d.sendableLepta.length > 0 && d.sendableLepta !== "0"
+                      ? qsTr("Not enough for this amount plus the fee. You can send up to %1.").arg(Units.format(d.sendableLepta))
+                      : qsTr("Not enough to cover the fee."))
+                 : d.maxFeeTooLow ? qsTr("Pay at most is below the least the sequencer accepts (%1).").arg(Units.format(d.leastMaxFee))
+                 : d.revertReason.length > 0 ? qsTr("This send would fail: %1").arg(root.plainRevert(d.revertReason))
+                 : d.estimateError
 
-            RowLayout {
-                spacing: Theme.spacing.large
-                Repeater {
-                    model: [["low", qsTr("Low")], ["market", qsTr("Market")], ["fast", qsTr("Fast")]]
-                    LogosRadioButton {
-                        objectName: "lezFeeTier_" + modelData[0]
-                        text: modelData[1]
-                        checked: d.tier === modelData[0]
-                        onClicked: d.tier = modelData[0]
-                    }
-                }
-            }
-
-            RowLayout {
+            ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Theme.spacing.small
-                LogosText {
-                    objectName: "lezSendFeeLine"
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: d.estimating ? qsTr("Estimating…")
-                        : d.feeLepta.length > 0 ? qsTr("≈ %1").arg(Units.format(d.feeLepta))
-                        : root.transferPending ? qsTr("Worked out again once this send is done.")
-                        : d.sendEnabled ? "" : qsTr("Shown once To and Amount are filled in.")
-                    visible: text.length > 0
-                    color: d.feeLepta.length > 0 && !d.estimating && !d.refreshing ? Theme.palette.text
-                                                                                   : Theme.palette.textSecondary
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-                LogosIconButton {
-                    objectName: "lezFeeRefresh"
-                    visible: d.feeLepta.length > 0 || d.estimateError.length > 0
-                    enabled: !d.estimating && !d.refreshing && !root.transferPending
-                    flat: true; size: 24; iconSize: 13
-                    iconSource: LogosIcons.refresh
-                    onClicked: root.runEstimate(true)
-                    LogosToolTip {
-                        text: qsTr("Refresh the fee. It also updates every 15 seconds.")
-                        visible: parent.hovered
-                        delay: 400
+
+                RowLayout {
+                    spacing: Theme.spacing.large
+                    Repeater {
+                        model: [["low", qsTr("Low")], ["market", qsTr("Market")], ["fast", qsTr("Fast")]]
+                        LogosRadioButton {
+                            id: tierOption
+                            required property var modelData
+                            objectName: "lezFeeTier_" + tierOption.modelData[0]
+                            text: tierOption.modelData[1]
+                            checked: d.tier === tierOption.modelData[0]
+                            onClicked: d.tier = tierOption.modelData[0]
+                        }
                     }
                 }
-            }
-            LogosText {
-                objectName: "lezSendTotalLine"
-                Layout.fillWidth: true
-                visible: !d.estimating && d.totalLepta.length > 0 && !d.cantCover
-                wrapMode: Text.WordWrap
-                text: d.balanceAfter.length > 0
-                      ? qsTr("Total ≈ %1 · Balance after ≈ %2").arg(Units.format(d.totalLepta)).arg(Units.format(d.balanceAfter))
-                      : qsTr("Total ≈ %1").arg(Units.format(d.totalLepta))
-                color: Theme.palette.textSecondary
-                font.pixelSize: Theme.typography.secondaryText
-            }
-            LogosText {
-                objectName: "lezSendHeldLine"
-                Layout.fillWidth: true
-                visible: !d.estimating && d.heldLepta.length > 0 && d.feeLepta.length > 0
-                         && Units.compareLepta(d.heldLepta, d.feeLepta) > 0
-                wrapMode: Text.WordWrap
-                text: qsTr("Up to %1 is held while it's sent; what isn't used comes back.").arg(Units.format(d.heldLepta))
-                      + (d.publicFee ? "" : " " + qsTr("Unused amounts under 0.001 go to the block producer."))
-                color: Theme.palette.textTertiary
-                font.pixelSize: Theme.typography.secondaryText
-            }
-            LogosText {
-                objectName: "lezSendTierHint"
-                Layout.fillWidth: true
-                visible: d.tier !== "market"
-                wrapMode: Text.WordWrap
-                text: d.tier === "low"
-                      ? qsTr("Low holds less, but the send fails if fees climb fast before it's in a block.")
-                      : qsTr("Fast tips the block producer about the fee again, to go first when blocks are full.")
-                color: Theme.palette.textTertiary
-                font.pixelSize: Theme.typography.secondaryText
-            }
-            LogosText {
-                objectName: "lezSendPrivateCost"
-                Layout.fillWidth: true
-                visible: !d.isPublicTab
-                wrapMode: Text.WordWrap
-                text: qsTr("Private sends carry a proof, so they cost more than public ones.")
-                color: Theme.palette.textTertiary
-                font.pixelSize: Theme.typography.secondaryText
-            }
-            LogosText {
-                objectName: "lezSendFeeProblem"
-                Layout.fillWidth: true
-                visible: text.length > 0 && !d.estimating
-                wrapMode: Text.WordWrap
-                // Ours first, in plain words; the sequencer's own reason only when we have none.
-                text: d.cantCover
-                      ? (d.sendableLepta.length > 0 && d.sendableLepta !== "0"
-                         ? qsTr("Not enough for this amount plus the fee. You can send up to %1.").arg(Units.format(d.sendableLepta))
-                         : qsTr("Not enough to cover the fee."))
-                    : d.maxFeeTooLow ? qsTr("Pay at most is below the least the sequencer accepts (%1).").arg(Units.format(d.leastMaxFee))
-                    : d.revertReason.length > 0 ? qsTr("This send would fail: %1").arg(root.plainRevert(d.revertReason))
-                    : d.estimateError
-                color: Theme.palette.error
-                font.pixelSize: Theme.typography.secondaryText
-            }
 
-            LogosButton {
-                objectName: "lezFeeAdvancedToggle"
-                Layout.alignment: Qt.AlignLeft
-                compact: true
-                text: d.showAdvanced ? qsTr("Advanced ▾") : qsTr("Advanced ▸")
-                onClicked: d.showAdvanced = !d.showAdvanced
-            }
-
-            // The fee's parameters, in plain words; empty keeps what the choice above sets.
-            // The placeholders show what the estimate used.
-            GridLayout {
-                objectName: "lezFeeAdvanced"
-                Layout.fillWidth: true
-                visible: d.showAdvanced
-                columns: 2
-                columnSpacing: Theme.spacing.medium
-                rowSpacing: Theme.spacing.small
-
-                LogosText {
-                    visible: d.isPublicTab
-                    text: qsTr("Gas limit")
-                    color: Theme.palette.textSecondary
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-                LogosTextField {
-                    id: advGasLimitField
-                    objectName: "lezFeeGasLimit"
-                    visible: d.isPublicTab
+                RowLayout {
                     Layout.fillWidth: true
-                    placeholderText: d.fee && d.fee.gas_limit !== undefined ? String(d.fee.gas_limit) : ""
-                    validator: RegularExpressionValidator { regularExpression: /^[0-9]*$/ }
-                    onTextChanged: root.scheduleEstimate()
+                    spacing: Theme.spacing.small
+                    LogosText {
+                        objectName: "lezSendFeeLine"
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: d.estimating ? qsTr("Estimating…")
+                            : d.feeLepta.length > 0 ? qsTr("≈ %1").arg(Units.format(d.feeLepta))
+                            : root.transferPending ? qsTr("Worked out again once this send is done.")
+                            : d.sendEnabled ? "" : qsTr("Shown once To and Amount are filled in.")
+                        visible: text.length > 0
+                        color: d.feeLepta.length > 0 && !d.estimating && !d.refreshing ? Theme.palette.text
+                                                                                       : Theme.palette.textSecondary
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
+                    LogosIconButton {
+                        id: feeRefresh
+                        objectName: "lezFeeRefresh"
+                        visible: d.feeLepta.length > 0 || d.estimateError.length > 0
+                        enabled: !d.estimating && !d.refreshing && !root.transferPending
+                        flat: true
+                        size: Theme.size.controlXSmall
+                        iconSize: Theme.size.iconSmall
+                        iconSource: LogosIcons.refresh
+                        onClicked: root.runEstimate(true)
+                        LogosToolTip {
+                            text: qsTr("Refresh the fee. It also updates every 15 seconds.")
+                            visible: feeRefresh.hovered
+                            delay: 400
+                        }
+                    }
                 }
-
                 LogosText {
-                    visible: d.isPublicTab
-                    text: qsTr("Pay at most (%1)").arg(Units.SYMBOL)
-                    color: Theme.palette.textSecondary
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-                LogosTextField {
-                    id: advMaxFeeField
-                    objectName: "lezFeeMaxFee"
-                    visible: d.isPublicTab
+                    objectName: "lezSendTotalLine"
                     Layout.fillWidth: true
-                    placeholderText: d.fee && d.fee.max_fee ? Units.formatPlain(String(d.fee.max_fee)) : ""
-                    validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
-                    onTextChanged: root.scheduleEstimate()
-                }
-
-                LogosText {
-                    text: qsTr("Tip to the block producer (%1)").arg(Units.SYMBOL)
-                    color: Theme.palette.textSecondary
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-                LogosTextField {
-                    id: advTipField
-                    objectName: "lezFeeTip"
-                    Layout.fillWidth: true
-                    placeholderText: d.fee && d.fee.tip !== undefined ? Units.formatPlain(String(d.fee.tip)) : ""
-                    validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
-                    onTextChanged: root.scheduleEstimate()
-                }
-
-                LogosText {
-                    text: qsTr("Cover fee rises for (blocks)")
-                    color: Theme.palette.textSecondary
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-                LogosTextField {
-                    id: advHeadroomField
-                    objectName: "lezFeeHeadroom"
-                    Layout.fillWidth: true
-                    placeholderText: d.dryRun && d.dryRun.headroom_blocks !== undefined ? String(d.dryRun.headroom_blocks) : ""
-                    validator: RegularExpressionValidator { regularExpression: /^[0-9]*$/ }
-                    onTextChanged: root.scheduleEstimate()
-                }
-
-                LogosText {
-                    Layout.columnSpan: 2
-                    Layout.fillWidth: true
-                    visible: d.leastMaxFee.length > 0
+                    visible: !d.estimating && d.totalLepta.length > 0 && !d.cantCover
                     wrapMode: Text.WordWrap
-                    text: qsTr("The sequencer accepts at least %1 as Pay at most.").arg(Units.format(d.leastMaxFee))
+                    text: d.balanceAfter.length > 0
+                          ? qsTr("Total ≈ %1 · Balance after ≈ %2").arg(Units.format(d.totalLepta)).arg(Units.format(d.balanceAfter))
+                          : qsTr("Total ≈ %1").arg(Units.format(d.totalLepta))
+                    color: Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+                LogosText {
+                    objectName: "lezSendHeldLine"
+                    Layout.fillWidth: true
+                    visible: !d.estimating && d.heldLepta.length > 0 && d.feeLepta.length > 0
+                             && Units.compareLepta(d.heldLepta, d.feeLepta) > 0
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Up to %1 is held while it's sent; what isn't used comes back.").arg(Units.format(d.heldLepta))
+                          + (d.publicFee ? "" : " " + qsTr("Unused amounts under 0.001 go to the block producer."))
                     color: Theme.palette.textTertiary
                     font.pixelSize: Theme.typography.secondaryText
+                }
+                LogosText {
+                    objectName: "lezSendTierHint"
+                    Layout.fillWidth: true
+                    visible: d.tier !== "market"
+                    wrapMode: Text.WordWrap
+                    text: d.tier === "low"
+                          ? qsTr("Low holds less, but the send fails if fees climb fast before it's in a block.")
+                          : qsTr("Fast tips the block producer about the fee again, to go first when blocks are full.")
+                    color: Theme.palette.textTertiary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+                LogosText {
+                    objectName: "lezSendPrivateCost"
+                    Layout.fillWidth: true
+                    visible: !d.isPublicTab
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Private sends carry a proof, so they cost more than public ones.")
+                    color: Theme.palette.textTertiary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+
+                LogosButton {
+                    objectName: "lezFeeAdvancedToggle"
+                    Layout.alignment: Qt.AlignLeft
+                    compact: true
+                    text: d.showAdvanced ? qsTr("Advanced ▾") : qsTr("Advanced ▸")
+                    onClicked: d.showAdvanced = !d.showAdvanced
+                }
+
+                // The fee's parameters, in plain words; empty keeps what the choice above sets.
+                // The placeholders show what the estimate used.
+                GridLayout {
+                    objectName: "lezFeeAdvanced"
+                    Layout.fillWidth: true
+                    visible: d.showAdvanced
+                    columns: 2
+                    columnSpacing: Theme.spacing.medium
+                    rowSpacing: Theme.spacing.small
+
+                    LogosText {
+                        visible: d.isPublicTab
+                        text: qsTr("Gas limit")
+                        color: Theme.palette.textSecondary
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
+                    LogosTextField {
+                        id: advGasLimitField
+                        objectName: "lezFeeGasLimit"
+                        visible: d.isPublicTab
+                        Layout.fillWidth: true
+                        placeholderText: d.fee && d.fee.gas_limit !== undefined ? String(d.fee.gas_limit) : ""
+                        validator: RegularExpressionValidator { regularExpression: /^[0-9]*$/ }
+                        onTextChanged: root.scheduleEstimate()
+                    }
+
+                    LogosText {
+                        visible: d.isPublicTab
+                        text: qsTr("Pay at most (%1)").arg(Units.SYMBOL)
+                        color: Theme.palette.textSecondary
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
+                    LogosTextField {
+                        id: advMaxFeeField
+                        objectName: "lezFeeMaxFee"
+                        visible: d.isPublicTab
+                        Layout.fillWidth: true
+                        placeholderText: d.fee && d.fee.max_fee ? Units.formatPlain(String(d.fee.max_fee)) : ""
+                        validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
+                        onTextChanged: root.scheduleEstimate()
+                    }
+
+                    LogosText {
+                        text: qsTr("Tip to the block producer (%1)").arg(Units.SYMBOL)
+                        color: Theme.palette.textSecondary
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
+                    LogosTextField {
+                        id: advTipField
+                        objectName: "lezFeeTip"
+                        Layout.fillWidth: true
+                        placeholderText: d.fee && d.fee.tip !== undefined ? Units.formatPlain(String(d.fee.tip)) : ""
+                        validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
+                        onTextChanged: root.scheduleEstimate()
+                    }
+
+                    LogosText {
+                        text: qsTr("Cover fee rises for (blocks)")
+                        color: Theme.palette.textSecondary
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
+                    LogosTextField {
+                        id: advHeadroomField
+                        objectName: "lezFeeHeadroom"
+                        Layout.fillWidth: true
+                        placeholderText: d.dryRun && d.dryRun.headroom_blocks !== undefined ? String(d.dryRun.headroom_blocks) : ""
+                        validator: RegularExpressionValidator { regularExpression: /^[0-9]*$/ }
+                        onTextChanged: root.scheduleEstimate()
+                    }
+
+                    LogosText {
+                        Layout.columnSpan: 2
+                        Layout.fillWidth: true
+                        visible: d.leastMaxFee.length > 0
+                        wrapMode: Text.WordWrap
+                        text: qsTr("The sequencer accepts at least %1 as Pay at most.").arg(Units.format(d.leastMaxFee))
+                        color: Theme.palette.textTertiary
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
                 }
             }
         }
@@ -814,7 +762,7 @@ Item {
                     // range, the clock shows it's moving.
                     ? (width < 420 ? qsTr("Generating proof… %1")
                                    : qsTr("Generating proof… %1. It can take several minutes."))
-                      .arg(root.clock(root.pendingSeconds))
+                      .arg(d.clock(d.pendingSeconds))
                     : qsTr("Sending…")
             font.pixelSize: Theme.typography.secondaryText
             // Off until the fee is calculated, and while it shows a problem.
