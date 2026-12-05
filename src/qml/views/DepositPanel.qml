@@ -23,66 +23,32 @@ ColumnLayout {
     spacing: Theme.spacing.large
 
     property var publicAccountModel: null
-    property var walletBackend: null
     property string channelId: ""
     // The wallet's network ("Testnet", "Devnet", ...): the deposit must be made on the Logos
     // Blockchain that network's LEZ runs on.
     property string networkName: ""
+    // Public accounts by account id (hex): { commitment, initialKey, onChain }.
+    property var accountInfo: ({})
+    // How the last bridge request went, in words ("" for none yet).
+    property string bridgeNote: ""
+    property bool bridgeNoteIsError: false
+
+    // The picked account's key and state are wanted (they arrive in accountInfo).
+    signal accountInfoWanted(string accountIdHex)
+    // Open the Blockchain app's Bridge with this account as the recipient; the top view
+    // builds the request (deposit code, channel, sequencer) and answers in bridgeNote.
+    signal bridgeInRequested(string accountIdHex)
 
     QtObject {
         id: d
 
-        property string publicKeyHex: ""
-        readonly property string metadata: d.publicKeyHex.length === 64 ? Base58.encode("010000" + d.publicKeyHex) : ""
+        readonly property string accountHex: String(accountPicker.currentValue || "")
+        readonly property var info: root.accountInfo[d.accountHex] || ({})
+        // The picked account's 32-byte key commitment (64 hex), "" until known.
+        readonly property string commitment: /^[0-9a-f]{64}$/.test(d.info.commitment || "") ? d.info.commitment : ""
+        // What the bridge carries: base58 of 01 00 00 + the commitment.
+        readonly property string metadata: d.commitment.length === 64 ? Base58.encode("010000" + d.commitment) : ""
         readonly property bool onTestnet: root.networkName === "Testnet"
-
-        property string bridgeNote: ""
-        property bool bridgeNoteIsError: false
-
-        function bridgeInBlockchainApp() {
-            d.bridgeNote = "";
-            if (typeof logos === "undefined" || typeof logos.request !== "function") {
-                d.bridgeNote = qsTr("This Basecamp can't ask other apps.");
-                d.bridgeNoteIsError = true;
-                return;
-            }
-            const accountHex = String(accountPicker.currentValue || "");
-            // The same answer this wallet gives to lez.choose_deposit_account, so the
-            // Blockchain app reads one shape whichever side starts.
-            logos.request("blockchain.bridge", {
-                account_id: Base58.encode(accountHex),
-                account_id_hex: accountHex,
-                key_commitment_hex: d.publicKeyHex,
-                deposit_code: d.metadata,
-                channel_id: root.channelId,
-                sequencer: root.walletBackend ? String(root.walletBackend.sequencerAddr || "") : ""
-            }, function (res) {
-                if (res && res.ok) {
-                    d.bridgeNote = qsTr("Opened in the Blockchain app: choose the amount there and confirm.");
-                    d.bridgeNoteIsError = false;
-                } else if (res && res.error === "cancelled") {
-                    d.bridgeNote = qsTr("Cancelled.");
-                    d.bridgeNoteIsError = false;
-                } else if (res && res.error === "unavailable") {
-                    d.bridgeNote = qsTr("The Blockchain app isn't installed. Install it from Package Manager, then try again.");
-                    d.bridgeNoteIsError = true;
-                } else {
-                    d.bridgeNote = qsTr("The Blockchain app didn't open: %1").arg(res && res.error ? res.error : qsTr("no answer"));
-                    d.bridgeNoteIsError = true;
-                }
-            });
-        }
-
-        function loadKey() {
-            d.publicKeyHex = "";
-            if (!root.walletBackend || !accountPicker.currentValue)
-                return;
-            logos.watch(root.walletBackend.getPublicAccountKey(accountPicker.currentValue), function (key) {
-                d.publicKeyHex = /^[0-9a-fA-F]{64}$/.test(key || "") ? key.toLowerCase() : "";
-            }, function (err) {
-                d.publicKeyHex = "";
-            });
-        }
     }
 
     // One action: its number, what to do, then anything it needs.
@@ -141,7 +107,8 @@ ColumnLayout {
                     objectName: "lezDepositAccount"
                     Layout.fillWidth: true
                     model: root.publicAccountModel
-                    onCurrentValueChanged: d.loadKey()
+                    onCurrentValueChanged: if (d.accountHex.length > 0)
+                        root.accountInfoWanted(d.accountHex)
                 }
                 Hint {
                     text: qsTr("Bridged tokens arrive public. To make them private, shield them " + "afterwards on Send.")
@@ -156,13 +123,13 @@ ColumnLayout {
                     text: qsTr("Bridge in Blockchain app")
                     variant: LogosButton.Variant.Primary
                     enabled: d.metadata.length > 0 && root.channelId.length > 0
-                    onClicked: d.bridgeInBlockchainApp()
+                    onClicked: root.bridgeInRequested(d.accountHex)
                 }
                 Hint {
                     objectName: "lezBridgeNote"
-                    visible: d.bridgeNote.length > 0
-                    color: d.bridgeNoteIsError ? Theme.palette.warning : Theme.palette.textSecondary
-                    text: d.bridgeNote
+                    visible: root.bridgeNote.length > 0
+                    color: root.bridgeNoteIsError ? Theme.palette.warning : Theme.palette.textSecondary
+                    text: root.bridgeNote
                 }
                 Hint {
                     visible: !d.onTestnet

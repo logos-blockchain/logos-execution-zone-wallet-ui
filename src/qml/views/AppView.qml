@@ -17,7 +17,6 @@ Item {
     property string page: "balance"
 
     // --- inputs ---
-    property var walletBackend: null
     property var accountModel: null
     property var publicAccountModel: null
     property var privateAccountModel: null
@@ -40,6 +39,14 @@ Item {
     property var networkPresets: []
     property string networkName: ""
     property string storagePath: ""
+    // The LEZ channel on the Logos Blockchain this wallet's sequencer posts to (hex).
+    property string channelId: ""
+    // Public accounts by account id (hex): { commitment, initialKey, onChain }, as the top view
+    // learns them (ask with accountInfoWanted).
+    property var accountInfo: ({})
+    // How the last L1 → LEZ bridge request went, in words ("" for none yet).
+    property string bridgeInNote: ""
+    property bool bridgeInNoteIsError: false
 
     // --- outputs ---
     signal createPublicAccountRequested()
@@ -53,6 +60,10 @@ Item {
     signal transferDeshieldedRequested(string fromAccountId, string toAccountId, string amount)
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
     signal labelRequested(string accountId, bool isPublic)
+    // A public account's key and on-chain state are wanted (they arrive in accountInfo).
+    signal accountInfoWanted(string accountIdHex)
+    // Open the Blockchain app's Bridge with this public account as the recipient.
+    signal bridgeInRequested(string accountIdHex)
     // A tab the page wants shown, e.g. Send from an account's page.
     signal tabRequested(string key)
 
@@ -96,7 +107,8 @@ Item {
                 anchors.fill: parent
                 visible: root.openAccountId.length > 0
                 row: root.openAccountId.length > 0 ? accountsPanel.rowFor(root.openAccountId) : null
-                walletBackend: root.walletBackend
+                accountInfo: root.accountInfo
+                onAccountInfoWanted: (accountIdHex) => root.accountInfoWanted(accountIdHex)
                 onBackRequested: root.openAccountId = ""
                 onSendRequested: (id, isPublic) => {
                     root.tabRequested("send")
@@ -169,12 +181,16 @@ Item {
                 BridgePanel {
                     id: bridgePanel
                     Layout.fillWidth: true
-                    walletBackend: root.walletBackend
-                    channelId: root.walletBackend ? root.walletBackend.channelId : ""
+                    channelId: root.channelId
+                    accountInfo: root.accountInfo
+                    bridgeInNote: root.bridgeInNote
+                    bridgeInNoteIsError: root.bridgeInNoteIsError
                     networkName: root.networkName
                     publicAccountModel: root.publicAccountModel
                     transferPending: root.transferPending
                     onBridgeWithdrawRequested: (fromId, pk, amount) => root.bridgeWithdrawRequested(fromId, pk, amount)
+                    onAccountInfoWanted: (accountIdHex) => root.accountInfoWanted(accountIdHex)
+                    onBridgeInRequested: (accountIdHex) => root.bridgeInRequested(accountIdHex)
                 }
                 TransferResult {
                     Layout.fillWidth: true

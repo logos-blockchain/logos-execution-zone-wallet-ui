@@ -17,8 +17,12 @@ ColumnLayout {
 
     // --- Public API: data in ---
     property var publicAccountModel: null
-    property var walletBackend: null
     property string channelId: ""
+    // Public accounts by account id (hex): { commitment, initialKey, onChain }.
+    property var accountInfo: ({})
+    // How the last L1 → LEZ bridge request went, in words.
+    property string bridgeInNote: ""
+    property bool bridgeInNoteIsError: false
     property string networkName: ""
     property bool transferPending: false
     // Which direction is open, so a result shows only under the one that sent it.
@@ -30,11 +34,8 @@ ColumnLayout {
 
     // --- Public API: signals out ---
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
-    signal depositAccountSelected(string accountId)
-
-    // Whether the side on screen sends anything from this wallet (only LEZ → L1 does), so the
-    // parent shows send-only controls such as the fee review only then.
-    readonly property bool sendsFromHere: directionBar.currentIndex === 0
+    signal accountInfoWanted(string accountIdHex)
+    signal bridgeInRequested(string accountIdHex)
 
     QtObject {
         id: d
@@ -80,8 +81,12 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: directionBar.currentIndex === 1
         publicAccountModel: root.publicAccountModel
-        walletBackend: root.walletBackend
         channelId: root.channelId
         networkName: root.networkName
+        accountInfo: root.accountInfo
+        bridgeNote: root.bridgeInNote
+        bridgeNoteIsError: root.bridgeInNoteIsError
+        onAccountInfoWanted: (accountIdHex) => root.accountInfoWanted(accountIdHex)
+        onBridgeInRequested: (accountIdHex) => root.bridgeInRequested(accountIdHex)
     }
 }
