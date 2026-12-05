@@ -167,7 +167,6 @@ Item {
                 BridgePanel {
                     id: bridgePanel
                     Layout.fillWidth: true
-                    labelPixelSize: sendPanel.labelPixelSize
                     walletBackend: root.walletBackend
                     channelId: root.walletBackend ? root.walletBackend.channelId : ""
                     networkName: root.networkName
@@ -203,7 +202,6 @@ Item {
 
                 SettingsView {
                     Layout.fillWidth: true
-                    labelPixelSize: sendPanel.labelPixelSize
                     walletBackend: root.walletBackend
                     networkName: root.networkName
                     sequencerAddr: root.sequencerAddr
