@@ -1,5 +1,6 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 import Logos.Theme
@@ -28,9 +29,10 @@ LogosComboBox {
         id: rowsInfo
         model: root.model
         delegate: QtObject {
+            id: rowInfo
             required property var model
-            readonly property string accountId: model.accountId || ""
-            readonly property string balance: model.balance || ""
+            readonly property string accountId: rowInfo.model.accountId || ""
+            readonly property string balance: rowInfo.model.balance || ""
         }
     }
     function balanceOf(accountId) {
@@ -42,11 +44,7 @@ LogosComboBox {
     }
     readonly property string currentBalance: { void rowsInfo.count; return currentValue ? balanceOf(currentValue) : "" }
 
-    // Inputs sit a shade darker than the panel they are on.
-    Component.onCompleted: {
-        if (backgroundItem) backgroundItem.color = Theme.palette.backgroundInset
-        if (autoSelectFirst && count > 0 && currentIndex < 0) currentIndex = 0
-    }
+    Component.onCompleted: if (autoSelectFirst && count > 0 && currentIndex < 0) currentIndex = 0
 
     textRole: "name"
     valueRole: "accountId"
@@ -64,22 +62,12 @@ LogosComboBox {
         value: Math.min(root.popupListView.contentHeight + 2, 300)
     }
 
-    delegate: ItemDelegate {
+    delegate: LogosItemDelegate {
         id: option
         required property int index
         required property var model
         width: root.popupItem ? root.popupItem.availableWidth : root.width
-        highlighted: root.highlightedIndex === index
-        hoverEnabled: true
-        leftPadding: Theme.spacing.medium
-        rightPadding: Theme.spacing.medium
-        topPadding: Theme.spacing.small
-        bottomPadding: Theme.spacing.small
-
-        background: Rectangle {
-            color: option.highlighted || option.hovered ? Theme.palette.backgroundTertiary : "transparent"
-            radius: 4
-        }
+        highlighted: root.highlightedIndex === option.index
 
         contentItem: RowLayout {
             spacing: Theme.spacing.small
