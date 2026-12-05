@@ -5,7 +5,7 @@ import Logos.Theme
 import Logos.Controls
 import Logos.Layouts
 
-import "../explorer/pages"
+import "../explorer"
 
 // Settings, as form fields like Send and Bridge: the wallet's network and file (set when it
 // was created, shown so they can be checked), how to use another wallet or network, and the
@@ -32,8 +32,16 @@ ColumnLayout {
         readonly property bool typedValid: typed.length === 0 || /^[0-9a-fA-F]{64}$/.test(typed)
     }
 
-    // The Explorer's backend calls (ExplorerBackendAdapter).
-    property var explorerBackend: null
+    // The Explorer's: the network indexer it reads from ("" when it runs its own sequencer),
+    // its sequencer's config in effect and the default, and how the last save or cache
+    // delete went ({ text, isError, savedJson }).
+    property string explorerIndexerUrl: ""
+    property string explorerConfigText: ""
+    property string explorerDefaultConfig: ""
+    property var explorerSettingsReply: ({})
+
+    signal explorerSaveRequested(string json)
+    signal explorerResetCacheRequested()
 
     spacing: Theme.spacing.large
 
@@ -133,7 +141,7 @@ ColumnLayout {
         label: qsTr("Explorer")
         // On a network with a known indexer the Explorer reads from it, and the settings
         // below (its own sequencer) aren't used.
-        readonly property string indexer: root.explorerBackend ? root.explorerBackend.indexerUrl : ""
+        readonly property string indexer: root.explorerIndexerUrl
         ColumnLayout {
             spacing: Theme.spacing.small
             LogosText {
@@ -161,12 +169,13 @@ ColumnLayout {
             }
             Loader {
                 Layout.fillWidth: true
-                active: root.explorerBackend !== null && root.explorerBackend.defaultConfig.length > 0
-                sourceComponent: ExSettingsPage {
-                    explorer: QtObject {
-                        readonly property QtObject backend: root.explorerBackend
-                        function goHome() {}
-                    }
+                active: root.explorerDefaultConfig.length > 0
+                sourceComponent: ExSettingsForm {
+                    configText: root.explorerConfigText
+                    defaultConfig: root.explorerDefaultConfig
+                    reply: root.explorerSettingsReply
+                    onSaveRequested: (json) => root.explorerSaveRequested(json)
+                    onResetCacheRequested: root.explorerResetCacheRequested()
                 }
             }
         }
