@@ -60,7 +60,7 @@ Item {
         // The From list swaps models with the type: pick once it holds the new one.
         Qt.callLater(function () {
             var i = fromCombo.indexOfValue(accountId)
-            if (i >= 0) fromCombo.currentIndex = i
+            if (i >= 0) { fromCombo.currentIndex = i; fromCombo.userPicked = true }
         })
     }
 
@@ -143,6 +143,10 @@ Item {
         readonly property string neededLepta: amountLepta.length === 0 || feeLepta.length === 0 ? ""
             : Units.sumLepta([amountLepta,
                               heldLepta.length > 0 && Units.compareLepta(heldLepta, feeLepta) > 0 ? heldLepta : feeLepta])
+        // More than the account holds at all: known before any fee, and the dry run itself
+        // fails on it (the sequencer's "Insufficient funds"), so say it here in plain words.
+        readonly property bool overBalance: amountLepta.length > 0 && balanceLepta.length > 0
+                                            && Units.compareLepta(amountLepta, balanceLepta) > 0
         readonly property bool cantCover: neededLepta.length > 0 && balanceLepta.length > 0
                                           && Units.subLepta(balanceLepta, neededLepta).length === 0
         // The most this account can send with this fee: what Max fills in.
@@ -155,7 +159,7 @@ Item {
         readonly property bool maxFeeTooLow: advMaxFee.length > 0 && leastMaxFee.length > 0
                                              && Units.compareLepta(advMaxFee, leastMaxFee) < 0
         // A send the estimate already knows fails: Send stays off.
-        readonly property bool blocked: revertReason.length > 0 || cantCover || maxFeeTooLow
+        readonly property bool blocked: overBalance || revertReason.length > 0 || cantCover || maxFeeTooLow
                                         || estimateCode === 12 || estimateCode === 21 || estimateCode === 26
                                         || recipientNotAdmitted
         // Ready to send: the form is filled in and the estimate is clean.
@@ -415,6 +419,8 @@ Item {
                 objectName: "lezSendFrom"
                 Layout.fillWidth: true
                 model: d.fromPrivate ? root.privateAccountModel : root.publicAccountModel
+                // Start on the account that can pay: the first one may hold nothing.
+                preferFunded: true
                 visible: d.fromFilterCount > 0
             }
 
@@ -565,7 +571,8 @@ Item {
             label: qsTr("Network fee")
             visible: !!root.estimateFee
             // Ours first, in plain words; the sequencer's own reason only when we have none.
-            error: d.estimating ? ""
+            error: d.overBalance ? qsTr("More than this account holds (%1).").arg(Units.format(d.balanceLepta))
+                 : d.estimating ? ""
                  : d.recipientNotAdmitted
                    ? qsTr("This account hasn't received anything yet. Ask the owner for their initial key, or have them bridge in first.")
                  : d.cantCover
@@ -574,6 +581,8 @@ Item {
                       : qsTr("Not enough to cover the fee."))
                  : d.maxFeeTooLow ? qsTr("Pay at most is below the least the sequencer accepts (%1).").arg(Units.format(d.leastMaxFee))
                  : d.revertReason.length > 0 ? qsTr("This send would fail: %1").arg(root.plainRevert(d.revertReason))
+                 : d.estimateCode === 12 ? qsTr("Not enough in this account for this amount.")
+                 : d.estimateCode === 21 ? qsTr("Not enough to cover the fee.")
                  : d.estimateError
 
             ColumnLayout {
