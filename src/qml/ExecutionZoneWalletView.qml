@@ -277,6 +277,116 @@ Rectangle {
         }
     }
 
+    // What the views show about a public account, keyed by its account id (hex): its initial key,
+    // and whether the chain has it yet. Views ask with accountInfoWanted; answers land here.
+    //   commitment: the 32-byte key commitment (64 hex), "" until known
+    //   initialKey: what the LEZ command-line wallet's --to-initial-key takes: borsh SigningKeyState,
+    //               00 (Schnorr, the only kind this wallet makes) + commitment; "" until known
+    //   onChain:    "yes" once the sequencer returns the account; "unknown" otherwise (lez_core
+    //               can't tell "not on chain" from "unreachable"); "" while the first check runs
+    QtObject {
+        id: accountInfoStore
+
+        property var entries: ({})
+
+        function put(accountIdHex, fields) {
+            const next = Object.assign({}, accountInfoStore.entries)
+            next[accountIdHex] = Object.assign({ commitment: "", initialKey: "", onChain: "" },
+                                               next[accountIdHex] || {}, fields)
+            accountInfoStore.entries = next
+        }
+
+        function want(accountIdHex) {
+            const id = String(accountIdHex || "")
+            if (!root.backend || !/^[0-9a-fA-F]{64}$/.test(id)) return
+            const known = accountInfoStore.entries[id]
+            if (!known) accountInfoStore.put(id, {})
+            if (!known || known.commitment.length === 0) {
+                logos.watch(root.backend.getPublicAccountKey(id),
+                    function (key) {
+                        const commitment = String(key || "").trim().toLowerCase()
+                        if (/^[0-9a-f]{64}$/.test(commitment))
+                            accountInfoStore.put(id, { commitment: commitment, initialKey: "00" + commitment })
+                    },
+                    function (err) { console.warn("getPublicAccountKey failed:", err) })
+            }
+            if (!known || known.onChain !== "yes") accountInfoStore.checkOnChain(id)
+        }
+
+        function checkOnChain(id) {
+            logos.watch(root.backend.publicAccountOnChain(id),
+                function (answer) { accountInfoStore.put(id, { onChain: answer === "yes" ? "yes" : "unknown" }) },
+                function (err) { accountInfoStore.put(id, { onChain: "unknown" }) })
+        }
+
+        // A sync can bring an account its first credit: ask again for the ones not seen yet.
+        function refresh() {
+            if (!root.backend) return
+            for (const id in accountInfoStore.entries)
+                if (accountInfoStore.entries[id].onChain !== "yes") accountInfoStore.checkOnChain(id)
+        }
+    }
+
+    Connections {
+        target: root.backend
+        enabled: root.backend !== null
+        function onLastSyncedBlockChanged() { accountInfoStore.refresh() }
+    }
+
+    // The deposit code and where it goes, for a public account: the answer to
+    // lez.choose_deposit_account and the request blockchain.bridge carries, one shape both ways.
+    // null when the commitment or the channel isn't known yet.
+    function depositTargetOf(accountIdHex, commitment) {
+        const channel = root.backend ? (root.backend.channelId || "") : ""
+        if (!/^[0-9a-f]{64}$/.test(commitment) || channel.length === 0) return null
+        return {
+            account_id: Base58.encode(accountIdHex),
+            account_id_hex: accountIdHex,
+            key_commitment_hex: commitment,
+            deposit_code: Base58.encode("010000" + commitment),
+            channel_id: channel,
+            sequencer: root.backend.sequencerAddr
+        }
+    }
+
+    // L1 → LEZ from the Bridge tab: opens the Blockchain app's Bridge with this account as the
+    // recipient. The outcome goes back to the tab as a note.
+    QtObject {
+        id: bridgeIn
+
+        property string note: ""
+        property bool noteIsError: false
+
+        function setNote(text, isError) {
+            bridgeIn.note = text
+            bridgeIn.noteIsError = isError
+        }
+
+        function request(accountIdHex) {
+            bridgeIn.setNote("", false)
+            if (typeof logos.request !== "function") {
+                bridgeIn.setNote(qsTr("This Basecamp can't ask other apps."), true)
+                return
+            }
+            const entry = accountInfoStore.entries[accountIdHex]
+            const target = root.depositTargetOf(accountIdHex, entry ? entry.commitment : "")
+            if (!target) {
+                bridgeIn.setNote(qsTr("Couldn't read this account's key or the deposit channel yet. Try again in a moment."), true)
+                return
+            }
+            logos.request("blockchain.bridge", target, function (res) {
+                if (res && res.ok)
+                    bridgeIn.setNote(qsTr("Opened in the Blockchain app: choose the amount there and confirm."), false)
+                else if (res && res.error === "cancelled")
+                    bridgeIn.setNote(qsTr("Cancelled."), false)
+                else if (res && res.error === "unavailable")
+                    bridgeIn.setNote(qsTr("The Blockchain app isn't installed. Install it from Package Manager, then try again."), true)
+                else
+                    bridgeIn.setNote(qsTr("The Blockchain app didn't open: %1").arg(res && res.error ? res.error : qsTr("no answer")), true)
+            })
+        }
+    }
+
     // Another app asks where a deposit from the Logos Blockchain should land (lez.choose_deposit_account).
     // The user picks a public account here; the answer carries its deposit code (the bridge
     // metadata: base58 of 01 00 00 + the account's 32-byte key commitment) and the channel this
@@ -318,19 +428,12 @@ Rectangle {
                         depositTargetDialog.fail(qsTr("Couldn't read this account's key. Is the account synced?"))
                         return
                     }
-                    const channel = backend.channelId || ""
-                    if (!channel) {
+                    const target = root.depositTargetOf(accountIdHex, commitment)
+                    if (!target) {
                         depositTargetDialog.fail(qsTr("Couldn't reach the LEZ sequencer to look up its deposit channel. Check the network and try again."))
                         return
                     }
-                    finish(true, {
-                        account_id: Base58.encode(accountIdHex),
-                        account_id_hex: accountIdHex,
-                        key_commitment_hex: commitment,
-                        deposit_code: Base58.encode("010000" + commitment),
-                        channel_id: channel,
-                        sequencer: backend.sequencerAddr
-                    }, "")
+                    finish(true, target, "")
                     depositTargetDialog.finish()
                 },
                 function (err) { depositTargetDialog.fail(qsTr("Error: %1").arg(err)) })
@@ -736,7 +839,6 @@ Rectangle {
                     estimator.run(slotName, slotArgs, feeParamsJson, onResult)
                 }
                 page: root.currentTab
-                walletBackend: root.backend
                 networkName: root.networkNameOf(backend ? backend.sequencerAddr : "")
                 storagePath: backend ? backend.storagePath : ""
                 accountModel: root.accountModel
@@ -750,6 +852,12 @@ Rectangle {
                     function onTabReselected(key) { if (key === "balance") dashboardView.openAccountId = "" }
                 }
                 sequencerAddr: backend ? backend.sequencerAddr : ""
+                channelId: root.backend ? root.backend.channelId : ""
+                accountInfo: accountInfoStore.entries
+                bridgeInNote: bridgeIn.note
+                bridgeInNoteIsError: bridgeIn.noteIsError
+                onAccountInfoWanted: (accountIdHex) => accountInfoStore.want(accountIdHex)
+                onBridgeInRequested: (accountIdHex) => bridgeIn.request(accountIdHex)
                 syncProblem: root.syncProblemShown
                 networkPresets: backend ? [{ name: "Devnet", url: backend.devnetUrl },
                                            { name: "Testnet", url: backend.testnetUrl },

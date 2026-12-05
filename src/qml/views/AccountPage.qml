@@ -21,27 +21,33 @@ Item {
 
     // The account's AccountRow on the Accounts tab; null once it is gone.
     property var row: null
-    property var walletBackend: null
+    // Public accounts by account id (hex): { commitment, initialKey, onChain }, as the top view
+    // learns them. This page asks for its own with accountInfoWanted.
+    property var accountInfo: ({})
 
     signal backRequested()
     signal sendRequested(string accountId, bool isPublic)
     signal labelRequested(string accountId, bool isPublic)
+    // This public account's initial key and on-chain state are wanted (they arrive in accountInfo).
+    signal accountInfoWanted(string accountIdHex)
 
     readonly property bool isPublic: row ? row.isPublic : true
     readonly property string address: row ? row.address : ""
 
-    // A public account's public key (hex). In v0.4 the first transfer to a new public account
-    // has to carry it: the address is a hash of the key, so the address alone can't be paid
-    // until the account exists.
-    property string publicKeyHex: ""
-    function loadPublicKey() {
-        root.publicKeyHex = ""
-        if (!root.walletBackend || !root.row || !root.row.isPublic) return
-        logos.watch(root.walletBackend.getPublicAccountKey(root.row.accountId),
-            function (key) { root.publicKeyHex = /^[0-9a-fA-F]{64}$/.test(key || "") ? key.toLowerCase() : "" },
-            function (err) { root.publicKeyHex = "" })
+    onRowChanged: if (root.row && root.row.isPublic)
+        root.accountInfoWanted(root.row.accountId)
+
+    QtObject {
+        id: d
+        readonly property var info: root.row ? (root.accountInfo[root.row.accountId] || ({})) : ({})
+        // What a sender's LEZ command-line wallet takes with --to-initial-key (66 hex), "" until known.
+        readonly property string initialKey: /^00[0-9a-f]{64}$/.test(d.info.initialKey || "") ? d.info.initialKey : ""
+        // In v0.4.1 the first transfer to a public account the chain has never seen must carry
+        // its initial key; the address alone is refused. So the key shows until the chain has
+        // the account: while that is unknown too, since lez_core can't tell "not on chain" from
+        // "sequencer unreachable", and showing the key is harmless.
+        readonly property bool showInitialKey: root.isPublic && d.info.onChain !== "yes"
     }
-    onRowChanged: loadPublicKey()
     readonly property string keysJson: row ? row.keysJson : ""
     readonly property var keys: row ? row.keys : ({})
 
@@ -230,40 +236,50 @@ Item {
                     }
                     Item { Layout.fillWidth: true }
                 }
-                LogosText {
-                    Layout.topMargin: Theme.spacing.small
-                    text: qsTr("Public key")
-                    color: Theme.palette.textSecondary
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-                RowLayout {
+                // Until the account's first credit: the key a first transfer must carry.
+                ColumnLayout {
+                    objectName: "lezAccountPageInitialKeyBlock"
                     Layout.fillWidth: true
+                    Layout.topMargin: Theme.spacing.small
+                    visible: d.showInitialKey
                     spacing: Theme.spacing.small
-                    LogosSelectableText {
-                        objectName: "lezAccountPagePublicKey"
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: Math.ceil(implicitWidth)
-                        text: root.publicKeyHex.length > 0 ? root.publicKeyHex : "…"
-                        wrapMode: Text.WrapAnywhere
-                        font.family: Theme.typography.mono
+                    LogosText {
+                        text: qsTr("Initial key")
+                        color: Theme.palette.textSecondary
                         font.pixelSize: Theme.typography.secondaryText
                     }
-                    LogosCopyButton {
-                        objectName: "lezAccountPageCopyPublicKey"
-                        visible: root.publicKeyHex.length > 0
-                        value: root.publicKeyHex
-                        LogosToolTip { text: qsTr("Copy public key"); visible: parent.hovered; delay: 400 }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.spacing.small
+                        LogosSelectableText {
+                            objectName: "lezAccountPageInitialKey"
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: Math.ceil(implicitWidth)
+                            text: d.initialKey.length > 0 ? d.initialKey : "…"
+                            wrapMode: Text.WrapAnywhere
+                            font.family: Theme.typography.mono
+                            font.pixelSize: Theme.typography.secondaryText
+                        }
+                        LogosCopyButton {
+                            objectName: "lezAccountPageCopyInitialKey"
+                            visible: d.initialKey.length > 0
+                            value: d.initialKey
+                            LogosToolTip { text: qsTr("Copy initial key"); visible: parent.hovered; delay: 400 }
+                        }
+                        Item { Layout.fillWidth: true }
                     }
-                    Item { Layout.fillWidth: true }
-                }
-                LogosText {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: qsTr("Only for the very first transfer to this account: until it has "
-                               + "received once, a sender needs the public key. After that the "
-                               + "address is enough.")
-                    color: Theme.palette.textTertiary
-                    font.pixelSize: Theme.typography.secondaryText
+                    LogosText {
+                        objectName: "lezAccountPageInitialKeyNote"
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        textFormat: Text.PlainText
+                        text: qsTr("This account hasn't received anything yet. To fund it: bridge in "
+                                   + "from the Blockchain app, or share this key with a sender using "
+                                   + "the LEZ command-line wallet (--to-initial-key). After the first "
+                                   + "transfer, the address is enough.")
+                        color: Theme.palette.textTertiary
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
                 }
             }
 
