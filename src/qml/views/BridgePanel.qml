@@ -21,18 +21,20 @@ ColumnLayout {
     property string channelId: ""
     property string networkName: ""
     property bool transferPending: false
-    property int labelPixelSize: 14
     // Which direction is open, so a result shows only under the one that sent it.
     readonly property string formKey: "bridge:" + directionBar.currentIndex
 
     // --- Public API: signals out ---
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
 
-    readonly property var descriptions: [
-        qsTr("Bridge from a public account to a Logos Blockchain (L1) account."),
-        qsTr("Bridge from the Logos Blockchain (L1) into a public account. It is made "
-             + "in the Blockchain app, which this opens for you.")
-    ]
+    QtObject {
+        id: d
+        readonly property var descriptions: [
+            qsTr("Bridge from a public account to a Logos Blockchain (L1) account."),
+            qsTr("Bridge from the Logos Blockchain (L1) into a public account. It is made "
+                 + "in the Blockchain app, which this opens for you.")
+        ]
+    }
 
     PillTabBar {
         id: directionBar
@@ -50,7 +52,7 @@ ColumnLayout {
         Layout.bottomMargin: Theme.spacing.medium
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
-        text: root.descriptions[Math.max(0, directionBar.currentIndex)]
+        text: d.descriptions[Math.max(0, directionBar.currentIndex)]
         color: Theme.palette.textSecondary
         font.pixelSize: Theme.typography.secondaryText
     }
@@ -61,7 +63,6 @@ ColumnLayout {
         visible: directionBar.currentIndex === 0
         publicAccountModel: root.publicAccountModel
         transferPending: root.transferPending
-        labelPixelSize: root.labelPixelSize
         onBridgeWithdrawRequested: (fromId, pk, amount) => root.bridgeWithdrawRequested(fromId, pk, amount)
     }
 
@@ -73,6 +74,5 @@ ColumnLayout {
         walletBackend: root.walletBackend
         channelId: root.channelId
         networkName: root.networkName
-        labelPixelSize: root.labelPixelSize
     }
 }
