@@ -122,6 +122,7 @@ Item {
         property string estimateDetail: ""
         // LEZ v0.4.1: the first public transfer to an account the chain has never seen must
         // carry its initial key, and Send can only send to an address, so the dry run fails.
+        // Not for this wallet's own accounts: it holds their keys, so they count as admitted.
         readonly property bool recipientNotAdmitted: /declared public but not admitted/.test(
             revertReason + "\n" + estimateDetail + "\n" + estimateError)
         readonly property var fee: estimate && estimate.fee ? estimate.fee : null
