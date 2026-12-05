@@ -4,6 +4,8 @@ import QtQuick.Controls
 import Logos.Theme
 import Logos.Controls
 
+// TODO: replace with the design system's LogosSegmentedControl once a Basecamp release ships it.
+//
 // LogosTabButton customized for use as a segment inside a PillTabBar.
 //
 // The bar owns the selected-segment pill, so the button only carries the label
@@ -54,7 +56,7 @@ LogosTabButton {
         id: focusRing
         radius: Theme.spacing.radiusPill
         color: "transparent"
-        border.width: 1
+        border.width: Theme.size.borderWidth
         border.color: root.visualFocus && !root.checked ? Theme.palette.overlayOrange
                                                         : "transparent"
     }
