@@ -45,7 +45,7 @@ ColumnLayout {
             return
         }
         const accountHex = String(accountPicker.currentValue || "")
-        // The same answer this wallet gives to lez.deposit_target, so the Blockchain app
+        // The same answer this wallet gives to lez.choose_deposit_account, so the Blockchain app
         // reads one shape whichever side starts.
         logos.request("blockchain.bridge", {
             account_id: Base58.encode(accountHex),

@@ -121,15 +121,15 @@ ColumnLayout {
             }
 
             // Ask the Blockchain app for one of the user's own accounts
-            // (blockchain.withdraw_target) instead of pasting a key.
+            // (blockchain.receive_address) instead of pasting a key.
             LogosButton {
                 objectName: "withdrawChooseAccount"
                 Layout.fillWidth: toRow.columns === 1
                 text: qsTr("Choose in Blockchain app")
                 onClicked: {
                     chooseNote.text = ""
-                    logos.request("blockchain.withdraw_target", {}, function (res) {
-                        const key = res.ok && res.data ? String(res.data.public_key_hex || "").trim() : ""
+                    logos.request("blockchain.receive_address", {}, function (res) {
+                        const key = res.ok && res.data ? String(res.data.address || "").trim().replace(/^0x/, "") : ""
                         if (/^[0-9a-fA-F]{64}$/.test(key))
                             toField.text = key.toLowerCase()
                         else if (!res.ok && res.error === "unavailable")
