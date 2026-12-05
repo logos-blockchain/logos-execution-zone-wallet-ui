@@ -6,6 +6,7 @@ import Logos.Controls
 import Logos.Layouts
 import Logos.Theme
 import "../components"
+import "../../Units.js" as Units
 
 // One transaction, by type: public (program, message, fee caps) or privacy-preserving
 // (private actions, proof, fee paid in the proof); then the accounts it touches.
@@ -174,11 +175,11 @@ Item {
                     }
                     ExInfoRow {
                         visible: d.hasFee
-                        label: qsTr("Tip"); value: d.fee("tip")
+                        label: qsTr("Tip"); value: Units.format(String(d.fee("tip"))) || d.fee("tip")
                     }
                     ExInfoRow {
                         visible: d.hasFee
-                        label: qsTr("Max Fee"); value: d.fee("maxFee")
+                        label: qsTr("Max Fee"); value: Units.format(String(d.fee("maxFee"))) || d.fee("maxFee")
                     }
                 }
             }

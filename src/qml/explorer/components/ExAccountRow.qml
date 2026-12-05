@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Logos.Controls
 import Logos.Theme
+import "../../Units.js" as Units
 
 // Clickable row for an account reference ({ accountId, programAccountId?, nonce?, balance? }).
 // Used for tx account lists and account search results.
@@ -55,7 +56,9 @@ Rectangle {
 
         LogosText {
             visible: root.account.balance !== undefined
-            text: (root.account.balance !== undefined ? root.account.balance : "")
+            // Base units from the indexer; tokens on screen, as in the wallet.
+            text: root.account.balance !== undefined
+                  ? (Units.format(String(root.account.balance)) || String(root.account.balance)) : ""
             color: Theme.palette.success
             font.pixelSize: Theme.typography.secondaryText
             font.weight: Theme.typography.weightBold
