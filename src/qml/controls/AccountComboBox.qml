@@ -11,13 +11,39 @@ import "../Units.js" as Units
 
 // Picks one of your accounts. Closed: its name and short address. Open: one line per account,
 // name, short address and balance; nothing to act on, since picking is the only thing to do
-// here (copy is on the Accounts tab). The first account is picked as soon as
-// there is one, so a form never starts on an empty choice.
+// here (copy is on the Accounts tab). An account is picked as soon as there is one, so a form
+// never starts on an empty choice: the first, or with preferFunded the one holding the most,
+// until the person picks one themselves.
 LogosComboBox {
     id: root
 
     // Pick the first account whenever the list fills or changes under an empty choice.
     property bool autoSelectFirst: true
+    // Pick the account with the largest balance instead of the first (a form paying from it),
+    // and follow the balances as they load, until the person picks one.
+    property bool preferFunded: false
+    // Set when the person (or the page that opened the form) chose the account.
+    property bool userPicked: false
+    onActivated: userPicked = true
+    onModelChanged: userPicked = false
+
+    function bestIndex() {
+        if (!preferFunded) return 0
+        var best = 0, bestBal = ""
+        for (var i = 0; i < rowsInfo.count; ++i) {
+            var o = rowsInfo.objectAt(i)
+            var b = o ? o.balance : ""
+            if (b.length > 0 && (bestBal.length === 0 || Units.compareLepta(b, bestBal) > 0)) { best = i; bestBal = b }
+        }
+        return best
+    }
+    function autoPick() {
+        if (!autoSelectFirst || count === 0) return
+        if (currentIndex < 0 || (preferFunded && !userPicked)) {
+            var i = bestIndex()
+            if (i !== currentIndex) currentIndex = i
+        }
+    }
 
     function nameFor(name, accountId) {
         return name && name.length > 0
@@ -33,6 +59,7 @@ LogosComboBox {
             required property var model
             readonly property string accountId: rowInfo.model.accountId || ""
             readonly property string balance: rowInfo.model.balance || ""
+            onBalanceChanged: Qt.callLater(root.autoPick)
         }
     }
     function balanceOf(accountId) {
@@ -44,7 +71,7 @@ LogosComboBox {
     }
     readonly property string currentBalance: { void rowsInfo.count; return currentValue ? balanceOf(currentValue) : "" }
 
-    Component.onCompleted: if (autoSelectFirst && count > 0 && currentIndex < 0) currentIndex = 0
+    Component.onCompleted: root.autoPick()
 
     textRole: "name"
     valueRole: "accountId"
@@ -54,7 +81,7 @@ LogosComboBox {
 
     implicitHeight: 40
 
-    onCountChanged: if (autoSelectFirst && count > 0 && currentIndex < 0) currentIndex = 0
+    onCountChanged: Qt.callLater(root.autoPick)
 
     Binding {
         target: root.popupItem
