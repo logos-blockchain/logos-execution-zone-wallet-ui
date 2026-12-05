@@ -43,10 +43,11 @@ Item {
         // What a sender's LEZ command-line wallet takes with --to-initial-key (66 hex), "" until known.
         readonly property string initialKey: /^00[0-9a-f]{64}$/.test(d.info.initialKey || "") ? d.info.initialKey : ""
         // In v0.4.1 the first transfer to a public account the chain has never seen must carry
-        // its initial key; the address alone is refused. So the key shows until the chain has
-        // the account: while that is unknown too, since lez_core can't tell "not on chain" from
-        // "sequencer unreachable", and showing the key is harmless.
-        readonly property bool showInitialKey: root.isPublic && d.info.onChain !== "yes"
+        // its initial key; the address alone is refused. So the key shows once the chain has
+        // answered without the account ("unknown": lez_core can't tell "not on chain" from
+        // "sequencer unreachable", and showing the key is harmless). Nothing shows while the
+        // check runs, so a funded account doesn't flash the block.
+        readonly property bool showInitialKey: root.isPublic && d.info.onChain === "unknown"
     }
     readonly property string keysJson: row ? row.keysJson : ""
     readonly property var keys: row ? row.keys : ({})
