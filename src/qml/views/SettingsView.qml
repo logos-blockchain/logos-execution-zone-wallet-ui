@@ -5,12 +5,9 @@ import Logos.Theme
 import Logos.Controls
 
 import "../controls"
-import "../explorer"
-import "../explorer/pages"
 
 // Settings, in blocks as Send and Bridge are: the wallet's network and file (set when it was
-// created, shown so they can be checked), how to use another wallet or network, and the
-// Explorer's settings (which used to sit behind a gear inside the Explorer).
+// created, shown so they can be checked), and how to use another wallet or network.
 ColumnLayout {
     id: root
 
@@ -87,40 +84,4 @@ ColumnLayout {
         }
     }
 
-    // The Explorer's settings. The page reads its config once, as it is created: so only once
-    // the backend has one to give.
-    FieldBlock {
-        objectName: "lezSettingsExplorer"
-        label: qsTr("Explorer")
-        labelPixelSize: root.labelPixelSize
-        // On a network with a known indexer the Explorer reads from it, and the settings
-        // below (its own sequencer) aren't used.
-        readonly property string indexer: root.walletBackend ? root.walletBackend.explorerIndexerUrl : ""
-        Note {
-            visible: parent.parent.indexer.length > 0
-            text: qsTr("Reading from this network's indexer:")
-        }
-        Value {
-            visible: parent.parent.indexer.length > 0
-            value: parent.parent.indexer
-        }
-        Note {
-            text: parent.parent.indexer.length > 0
-                  ? qsTr("Without an indexer the Explorer rebuilds LEZ blocks itself from a Logos "
-                         + "Blockchain node, with these settings:")
-                  : qsTr("The Explorer rebuilds LEZ blocks from a Logos Blockchain node and the LEZ "
-                         + "channel on it. It starts with these settings; Save restarts it.")
-        }
-        Loader {
-            Layout.fillWidth: true
-            Layout.topMargin: Theme.spacing.small
-            active: root.walletBackend !== null && root.walletBackend.explorerDefaultConfig.length > 0
-            sourceComponent: ExSettingsPage {
-                explorer: QtObject {
-                    readonly property QtObject backend: ExplorerBackendAdapter { walletBackend: root.walletBackend }
-                    function goHome() {}
-                }
-            }
-        }
-    }
 }

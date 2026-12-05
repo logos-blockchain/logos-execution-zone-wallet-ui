@@ -38,8 +38,6 @@ constexpr int POLL_INTERVAL_MS = 15000;
     // The developers' pre-release network: seq-0 of the v0.4.0-rc3 devnet deployment, until it
     // has a DNS name. Users get testnet by default.
     const char DEVNET_URL[] = "http://46.225.45.199:3040";
-    // The devnet's indexer, on the sequencers' host (LEZ v0.4.0-rc3 devnet announcement).
-    constexpr int DEVNET_INDEXER_PORT = 8779;
     const int WALLET_FFI_SUCCESS = 0;
     // wallet_ffi_open: the storage did not decrypt (wrong password, or a damaged file).
     const int WALLET_FFI_WRONG_PASSWORD = 25;
@@ -171,13 +169,6 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     setNeedsPassword(false);
     setIsStartupResolved(false);
     QTimer::singleShot(0, this, [this]() { resolveStartup(0); });
-
-    // The Explorer tab: works with no wallet open; owns the read-only sequencer.
-    m_explorer = new ExplorerService(m_logos, this);
-    connect(m_explorer, &ExplorerService::stateChanged, this, &LEZWalletBackend::forwardExplorerState);
-    connect(m_explorer, &ExplorerService::error, this, &LEZWalletBackend::explorerError);
-    forwardExplorerState();
-    QTimer::singleShot(0, this, [this]() { m_explorer->start(); });
 
     // Save wallet when app quits; host may not call destructors so this is best-effort.
     connect(qApp, &QCoreApplication::aboutToQuit, this,
@@ -422,20 +413,6 @@ void LEZWalletBackend::refreshSequencerAddr()
     }
     if (!addr.isEmpty() && channelId().isEmpty())
         fetchChannelId();
-
-    // The Explorer reads from the network's indexer when it has one we know of; the
-    // in-app sequencer can't start yet (logos-execution-zone-module#80). Devnet only for
-    // now: testnet's indexer address comes with the v0.4 launch.
-    QString indexer;
-    const QUrl seq(addr), devnet(QString::fromLatin1(DEVNET_URL));
-    if (!addr.isEmpty() && seq.host() == devnet.host()) {
-        QUrl idx;
-        idx.setScheme(seq.scheme());
-        idx.setHost(seq.host());
-        idx.setPort(DEVNET_INDEXER_PORT);
-        indexer = idx.toString();
-    }
-    m_explorer->setIndexerUrl(indexer);
 }
 
 // The channel a deposit has to name: asked of the sequencer itself (getChannelId), since
@@ -509,21 +486,6 @@ QString LEZWalletBackend::transferPublic(QString fromHex, QString toHex, QString
     return m_logos->lez_core.transfer_public(fromHex, toHex, amountHex, feeParamsJson, dryRun);
 }
 
-namespace {
-// Marks lez_core busy for the Explorer while a send makes its proof (not for a dry run,
-// which proves nothing), so its polls don't read the silence as "sequencer not running".
-class LezBusyGuard {
-public:
-    LezBusyGuard(ExplorerService* explorer, bool proving) : m_explorer(proving ? explorer : nullptr)
-    {
-        if (m_explorer) m_explorer->setLezBusy(true);
-    }
-    ~LezBusyGuard() { if (m_explorer) m_explorer->setLezBusy(false); }
-private:
-    ExplorerService* m_explorer;
-};
-} // namespace
-
 QString LEZWalletBackend::transferPrivate(QString fromHex, QString toHex, QString amountStr, QString feeParamsJson, bool dryRun)
 {
     const QString amountHex = amountToLe16Hex(amountStr);
@@ -537,7 +499,6 @@ QString LEZWalletBackend::transferPrivate(QString fromHex, QString toHex, QStrin
             keysPayload = resolved;
     }
 
-    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_private",
         QVariantList{fromHex.trimmed(), keysPayload, amountHex, feeParamsJson, dryRun},
@@ -548,7 +509,6 @@ QString LEZWalletBackend::transferPrivateOwned(QString fromHex, QString toHex, Q
 {
     const QString amountHex = amountToLe16Hex(amountStr);
     if (amountHex.isEmpty()) return QStringLiteral("Error: Invalid amount.");
-    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_private_owned",
         QVariantList{fromHex.trimmed(), toHex.trimmed(), amountHex, feeParamsJson, dryRun},
@@ -568,7 +528,6 @@ QString LEZWalletBackend::transferShielded(QString fromHex, QString toKeysJson, 
             keysPayload = resolved;
     }
 
-    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_shielded",
         QVariantList{fromHex.trimmed(), keysPayload, amountHex, feeParamsJson, dryRun},
@@ -579,7 +538,6 @@ QString LEZWalletBackend::transferShieldedOwned(QString fromHex, QString toHex, 
 {
     const QString amountHex = amountToLe16Hex(amountStr);
     if (amountHex.isEmpty()) return QStringLiteral("Error: Invalid amount.");
-    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_shielded_owned",
         QVariantList{fromHex.trimmed(), toHex.trimmed(), amountHex, feeParamsJson, dryRun},
@@ -590,7 +548,6 @@ QString LEZWalletBackend::transferDeshielded(QString fromHex, QString toHex, QSt
 {
     const QString amountHex = amountToLe16Hex(amountStr);
     if (amountHex.isEmpty()) return QStringLiteral("Error: Invalid amount.");
-    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_deshielded",
         QVariantList{fromHex.trimmed(), toHex.trimmed(), amountHex, feeParamsJson, dryRun},
@@ -891,30 +848,3 @@ void LEZWalletBackend::lookForDefaultWallet()
     }
     setIsStartupResolved(true);
 }
-
-// ---- Explorer tab ----------------------------------------------------------
-
-void LEZWalletBackend::forwardExplorerState()
-{
-    setExplorerRecentBlocks(m_explorer->recentBlocks());
-    setExplorerChainHeight(m_explorer->chainHeight());
-    setExplorerConnectionStatus(m_explorer->connectionStatus());
-    setExplorerSyncStatus(m_explorer->syncStatus());
-    setExplorerConfigText(m_explorer->configText());
-    setExplorerDefaultConfig(m_explorer->defaultConfig());
-    setExplorerIndexerUrl(m_explorer->indexerUrl());
-}
-
-bool LEZWalletBackend::explorerApplyConfigJson(QString json) { return m_explorer->applyConfigJson(json); }
-bool LEZWalletBackend::explorerResetSequencerCache() { return m_explorer->resetSequencerCache(); }
-void LEZWalletBackend::explorerRefreshBlocks() { m_explorer->refreshBlocks(); }
-void LEZWalletBackend::explorerLoadMoreBlocks() { m_explorer->loadMoreBlocks(); }
-QVariantMap LEZWalletBackend::explorerGetBlockById(QString id) { return m_explorer->getBlockById(id); }
-QVariantMap LEZWalletBackend::explorerGetBlockByHash(QString hash) { return m_explorer->getBlockByHash(hash); }
-QVariantMap LEZWalletBackend::explorerGetTransaction(QString hash) { return m_explorer->getTransaction(hash); }
-QVariantMap LEZWalletBackend::explorerGetAccount(QString accountId) { return m_explorer->getAccount(accountId); }
-QVariantList LEZWalletBackend::explorerGetTransactionsByAccount(QString accountId, int offset, int limit)
-{
-    return m_explorer->getTransactionsByAccount(accountId, offset, limit);
-}
-QVariantMap LEZWalletBackend::explorerSearch(QString query) { return m_explorer->search(query); }
