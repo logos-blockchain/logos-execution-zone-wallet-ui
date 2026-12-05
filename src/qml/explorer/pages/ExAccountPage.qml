@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Logos.Controls
 import Logos.Theme
 import "../components"
+import "../../Units.js" as Units
 
 // One account: its balance and nonce, its actor states, then its latest transactions.
 Item {
@@ -67,7 +68,8 @@ Item {
                     ExInfoRow { label: qsTr("Account ID"); value: page.account.accountId || ""; mono: true; copyable: true }
                     ExInfoRow {
                         label: qsTr("Balance")
-                        value: page.account.balanceValid === false ? qsTr("Invalid encoding") : (page.account.balance || "0")
+                        value: page.account.balanceValid === false ? qsTr("Invalid encoding")
+                               : (Units.format(String(page.account.balance || "0")) || String(page.account.balance || "0"))
                         valueColor: page.account.balanceValid === false ? Theme.palette.textMuted : Theme.palette.success
                     }
                     ExInfoRow { label: qsTr("Nonce"); value: page.account.nonce || "0" }
