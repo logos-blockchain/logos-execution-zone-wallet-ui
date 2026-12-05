@@ -3,35 +3,34 @@ import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Layouts
 
-import "../controls"
-
-// Settings, in blocks as Send and Bridge are: the wallet's network and file (set when it was
-// created, shown so they can be checked), and how to use another wallet or network.
+// Settings, as form fields like Send and Bridge: the wallet's network and file (set when it
+// was created, shown so they can be checked), and how to use another wallet or network.
 ColumnLayout {
     id: root
 
-    property var walletBackend: null
     property string networkName: ""
     property string sequencerAddr: ""
     property string storagePath: ""
-    property int labelPixelSize: Theme.typography.primaryText
 
-    spacing: Theme.spacing.medium
+    spacing: Theme.spacing.large
 
     // A value to check or copy: in an input-like box, the middle elided when it's long.
     component Value: Rectangle {
         id: valueBox
         property string value: ""
         Layout.fillWidth: true
-        implicitHeight: 40
+        implicitHeight: Theme.size.controlLarge
         radius: Theme.spacing.radiusSmall
-        color: Theme.palette.backgroundInset
+        color: Theme.palette.backgroundSecondary
+        border.width: Theme.size.borderWidth
+        border.color: Theme.palette.backgroundElevated
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 12
-            anchors.rightMargin: 8
-            spacing: 6
+            anchors.leftMargin: Theme.spacing.medium
+            anchors.rightMargin: Theme.spacing.small
+            spacing: Theme.spacing.small
             LogosText {
                 Layout.fillWidth: true
                 elide: Text.ElideMiddle
@@ -47,41 +46,39 @@ ColumnLayout {
         }
     }
 
-    component Note: LogosText {
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
-        color: Theme.palette.textSecondary
-        font.pixelSize: Theme.typography.secondaryText
-    }
-
-    FieldBlock {
+    LogosFormField {
         objectName: "lezSettingsNetwork"
+        Layout.fillWidth: true
         label: root.networkName.length ? qsTr("Network: %1").arg(root.networkName) : qsTr("Network")
-        labelPixelSize: root.labelPixelSize
-        Note { text: qsTr("The sequencer this wallet talks to.") }
-        Value { value: root.sequencerAddr }
+        help: qsTr("The sequencer this wallet talks to.")
+        Value {
+            value: root.sequencerAddr
+        }
     }
 
-    FieldBlock {
+    LogosFormField {
         objectName: "lezSettingsFile"
+        Layout.fillWidth: true
         label: qsTr("Wallet file")
-        labelPixelSize: root.labelPixelSize
-        Note { text: qsTr("Where this wallet is kept on this computer.") }
-        Value { value: root.storagePath }
+        help: qsTr("Where this wallet is kept on this computer.")
+        Value {
+            value: root.storagePath
+        }
     }
 
     // No button yet: the wallet core can't close an open wallet, so opening or creating
     // another one from here would fail. Once it can, this becomes a button to the start screen.
-    FieldBlock {
+    LogosFormField {
         objectName: "lezSettingsSwitch"
+        Layout.fillWidth: true
         label: qsTr("Another wallet or network")
-        labelPixelSize: root.labelPixelSize
-        Note {
-            text: qsTr("A wallet stays open until you quit Basecamp. To use another wallet, or "
-                       + "a wallet on another network: quit Basecamp, open it again, open LEZ and "
-                       + "choose <b>Create new or unlock other wallet</b>.")
+        LogosText {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            color: Theme.palette.textSecondary
+            font.pixelSize: Theme.typography.secondaryText
             textFormat: Text.StyledText
+            text: qsTr("A wallet stays open until you quit Basecamp. To use another wallet, or " + "a wallet on another network: quit Basecamp, open it again, open LEZ and " + "choose <b>Create new or unlock other wallet</b>.")
         }
     }
-
 }
