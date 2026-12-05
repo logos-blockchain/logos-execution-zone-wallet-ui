@@ -11,9 +11,9 @@ import "../Units.js" as Units
 
 // Picks one of your accounts. Closed: its name and short address. Open: one line per account,
 // name, short address and balance; nothing to act on, since picking is the only thing to do
-// here (copy is on the Accounts tab). An account is picked as soon as there is one, so a form
-// never starts on an empty choice: the first, or with preferFunded the one holding the most,
-// until the person picks one themselves.
+// here (copy and the explorer are on the Accounts tab). An account is picked as soon as there
+// is one, so a form never starts on an empty choice: the first, or with preferFunded the one
+// holding the most, until the person picks one themselves.
 LogosComboBox {
     id: root
 
