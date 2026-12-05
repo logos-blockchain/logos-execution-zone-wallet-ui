@@ -202,7 +202,6 @@ Item {
 
                 SettingsView {
                     Layout.fillWidth: true
-                    walletBackend: root.walletBackend
                     networkName: root.networkName
                     sequencerAddr: root.sequencerAddr
                     storagePath: root.storagePath
