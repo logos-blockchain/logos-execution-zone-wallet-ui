@@ -35,7 +35,7 @@ Rectangle {
     }
 
     implicitHeight: layout.implicitHeight + 2 * Theme.spacing.small
-    radius: 6
+    radius: Theme.spacing.radiusMedium
     color: rowHover.hovered ? Theme.palette.backgroundTertiary : Theme.palette.backgroundSecondary
     Behavior on color { ColorAnimation { duration: 120 } }
     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
@@ -54,11 +54,11 @@ Rectangle {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.preferredWidth: 1
-            spacing: 2
+            spacing: Theme.spacing.tiny
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: Theme.spacing.small
                 LogosText {
                     id: nameText
                     objectName: "lezAccountName"
@@ -80,7 +80,7 @@ Rectangle {
                 LogosIconButton {
                     objectName: "lezEditNameButton"
                     visible: !root.name
-                    flat: true; size: 24; iconSize: 13
+                    flat: true; size: Theme.size.controlXSmall; iconSize: Theme.size.iconSmall
                     iconSource: Qt.resolvedUrl("../icons/edit.svg")
                     iconColor: hovered ? Theme.palette.text : Theme.palette.textTertiary
                     onClicked: root.labelRequested(root.accountId, root.isPublic)
@@ -107,7 +107,7 @@ Rectangle {
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: Theme.spacing.small
                 LogosText {
                     text: qsTr("Address")
                     color: Theme.palette.textSecondary
@@ -133,7 +133,7 @@ Rectangle {
             RowLayout {
                 Layout.fillWidth: true
                 visible: !root.isPublic && !!root.keys.nullifier_public_key
-                spacing: 6
+                spacing: Theme.spacing.small
                 LogosText {
                     text: qsTr("Keys")
                     color: Theme.palette.textSecondary

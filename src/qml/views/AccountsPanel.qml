@@ -13,6 +13,9 @@ import "../controls"
 Item {
     id: root
 
+    // The page column's cap, as on the other tabs and in the Blockchain app's Send.
+    readonly property int pageMaxWidth: 560
+
     // --- Public API: data in ---
     property var publicAccountModel: null
     property var privateAccountModel: null
@@ -68,7 +71,7 @@ Item {
             spacing: Theme.spacing.small
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 4
+                spacing: Theme.spacing.tiny
                 LogosText {
                     text: card.title
                     font.pixelSize: Theme.typography.titleText
@@ -129,7 +132,7 @@ Item {
             id: column
             x: Math.round((scroll.availableWidth - width) / 2)
             y: Theme.spacing.large
-            width: Math.min(560, scroll.availableWidth - 2 * Theme.spacing.xlarge)
+            width: Math.min(root.pageMaxWidth, scroll.availableWidth - 2 * Theme.spacing.xlarge)
             spacing: Theme.spacing.xlarge
 
             LogosNotice {
@@ -147,7 +150,7 @@ Item {
                 objectName: "lezSyncProgress"
                 Layout.fillWidth: true
                 visible: root.syncing
-                radius: 6
+                radius: Theme.spacing.radiusMedium
                 color: Theme.palette.backgroundSecondary
                 implicitHeight: syncColumn.implicitHeight + 2 * Theme.spacing.small
                 ColumnLayout {

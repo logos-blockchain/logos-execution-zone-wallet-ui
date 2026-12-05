@@ -655,14 +655,14 @@ Rectangle {
 
             // Title row as in the other wallet apps: the name and its help, a line under it.
             ColumnLayout {
-                spacing: 2
+                spacing: Theme.spacing.tiny
                 RowLayout {
                     spacing: Theme.spacing.small
                     LogosText {
                         objectName: "lezAppTitle"
                         text: qsTr("LEZ")
                         color: Theme.palette.text
-                        font.pixelSize: 28
+                        font.pixelSize: Theme.typography.titleText
                         font.weight: Theme.typography.weightBold
                     }
                     LogosInfoButton {

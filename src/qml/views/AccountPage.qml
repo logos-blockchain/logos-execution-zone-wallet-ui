@@ -16,6 +16,9 @@ import "../Units.js" as Units
 Item {
     id: root
 
+    // The page column's cap, as in the Blockchain app's Send.
+    readonly property int pageMaxWidth: 560
+
     // The account's AccountRow on the Accounts tab; null once it is gone.
     property var row: null
     property var walletBackend: null
@@ -50,7 +53,7 @@ Item {
         property string description: ""
         default property alias content: panelColumn.data
         Layout.fillWidth: true
-        radius: 6
+        radius: Theme.spacing.radiusMedium
         color: Theme.palette.backgroundSecondary
         implicitHeight: panelColumn.implicitHeight + 2 * Theme.spacing.medium
         ColumnLayout {
@@ -89,17 +92,17 @@ Item {
             id: column
             x: Math.round((scroll.availableWidth - width) / 2)
             y: Theme.spacing.large
-            width: Math.min(560, scroll.availableWidth - 2 * Theme.spacing.xlarge)
+            width: Math.min(root.pageMaxWidth, scroll.availableWidth - 2 * Theme.spacing.xlarge)
             spacing: Theme.spacing.medium
 
             // ‹ Accounts, the way back.
             RowLayout {
                 objectName: "lezAccountBack"
-                spacing: 2
+                spacing: Theme.spacing.tiny
                 readonly property color tint: backHover.hovered ? Theme.palette.text : Theme.palette.textSecondary
                 LogosIcon {
                     source: LogosIcons.arrowLeft
-                    width: 16; height: 16
+                    width: Theme.size.iconSmall; height: Theme.size.iconSmall
                     color: parent.tint
                 }
                 LogosText {
@@ -115,13 +118,13 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.preferredWidth: column.width
-                spacing: 4
+                spacing: Theme.spacing.tiny
                 RowLayout {
                     // A layout inside a layout fills by default; this one is its content's width.
                     Layout.fillWidth: false
                     Layout.alignment: Qt.AlignHCenter
                     Layout.maximumWidth: column.width
-                    spacing: 8
+                    spacing: Theme.spacing.small
                     LogosText {
                         objectName: "lezAccountPageName"
                         // Its own width, so the row stays as wide as its content and centres;
@@ -209,7 +212,7 @@ Item {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: Theme.spacing.small
                     LogosSelectableText {
                         objectName: "lezAccountPageAddress"
                         // As wide as the address, so copy sits right after it; wraps when narrower.
@@ -235,7 +238,7 @@ Item {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: Theme.spacing.small
                     LogosSelectableText {
                         objectName: "lezAccountPagePublicKey"
                         Layout.fillWidth: true
@@ -275,7 +278,7 @@ Item {
                                   + "made out to them.")
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: Theme.spacing.small
                     LogosText {
                         objectName: "lezAccountPageKeys"
                         Layout.minimumWidth: 0
