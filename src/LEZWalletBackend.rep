@@ -31,6 +31,10 @@ class LEZWalletBackend
     SLOT(QString getBalance(QString accountIdHex, bool isPublic))
     SLOT(void refreshBalances())
     SLOT(QString getPublicAccountKey(QString accountIdHex))
+    // Whether the chain already has this public account: "yes" when the sequencer returns it,
+    // else "unknown" (never "no": lez_core 0.8.0 answers "" both when the account isn't on chain
+    // and when the sequencer can't be reached).
+    SLOT(QString publicAccountOnChain(QString accountIdHex))
     SLOT(QString getPrivateAccountKeys(QString accountIdHex))
     SLOT(bool syncToBlock(quint64 blockId))
 
