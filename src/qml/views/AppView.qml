@@ -5,8 +5,8 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 
-// The unlocked LEZ app's wallet pages, one per tab: Accounts, Send, Bridge, Settings
-// (Explorer is the frame's own). Each is a 560 column, as in the other wallet apps. Same
+// The unlocked LEZ app's wallet pages, one per tab: Accounts, Send, Bridge, Settings.
+// Each is a 560 column, as in the other wallet apps. Same
 // inputs and outputs as the old two-pane DashboardView, so the parent's wiring is unchanged.
 Item {
     id: root
@@ -51,8 +51,6 @@ Item {
     signal transferDeshieldedRequested(string fromAccountId, string toAccountId, string amount)
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
     signal labelRequested(string accountId, bool isPublic)
-    signal viewTxInExplorerRequested(string txHash)
-    signal viewAccountInExplorerRequested(string accountIdBase58)
     // A tab the page wants shown, e.g. Send from an account's page.
     signal tabRequested(string key)
 
@@ -89,7 +87,6 @@ Item {
                 onCreatePublicAccountRequested: root.createPublicAccountRequested()
                 onCreatePrivateAccountRequested: root.createPrivateAccountRequested()
                 onLabelRequested: (accountId, isPublic) => root.labelRequested(accountId, isPublic)
-                onViewAccountInExplorerRequested: (id) => root.viewAccountInExplorerRequested(id)
                 onAccountOpened: (id) => root.openAccountId = id
             }
             AccountPage {
@@ -104,8 +101,6 @@ Item {
                     sendPanel.preselect(id, isPublic)
                 }
                 onLabelRequested: (accountId, isPublic) => root.labelRequested(accountId, isPublic)
-                onViewInExplorerRequested: (id) => root.viewAccountInExplorerRequested(id)
-                onOpenTxRequested: (h) => root.viewTxInExplorerRequested(h)
             }
         }
 
@@ -149,7 +144,6 @@ Item {
                     transferResultIsError: root.transferResultIsError
                     transferPending: root.transferPending
                     transferProving: root.transferProving
-                    onViewInExplorerRequested: (h) => root.viewTxInExplorerRequested(h)
                 }
             }
         }
@@ -189,7 +183,6 @@ Item {
                     transferResultIsError: root.transferResultIsError
                     transferPending: root.transferPending
                     transferProving: root.transferProving
-                    onViewInExplorerRequested: (h) => root.viewTxInExplorerRequested(h)
                 }
             }
         }

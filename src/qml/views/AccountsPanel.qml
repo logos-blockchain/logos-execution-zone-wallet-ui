@@ -30,7 +30,6 @@ Item {
     signal createPublicAccountRequested()
     signal createPrivateAccountRequested()
     signal labelRequested(string accountId, bool isPublic)
-    signal viewAccountInExplorerRequested(string accountIdBase58)
     signal accountOpened(string accountId)
 
     // The row on screen for an account, so its page can follow its name and balance live.
@@ -113,7 +112,6 @@ Item {
                 isPublic: model.isPublic ?? card.isPublic
                 keysJson: model.keysJson ?? ""
                 onLabelRequested: (id, pub) => root.labelRequested(id, pub)
-                onViewInExplorerRequested: (id) => root.viewAccountInExplorerRequested(id)
                 onOpened: root.accountOpened(accountId)
             }
         }
