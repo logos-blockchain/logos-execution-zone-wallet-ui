@@ -274,10 +274,14 @@ Item {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         textFormat: Text.PlainText
-                        text: qsTr("This account hasn't received anything yet. To fund it: bridge in "
-                                   + "from the Blockchain app, or share this key with a sender using "
-                                   + "the LEZ command-line wallet (--to-initial-key). After the first "
-                                   + "transfer, the address is enough.")
+                        // The wallet holding an account's key counts it as admitted, so a send
+                        // from this wallet's own accounts needs no initial key (LEZ v0.4.1,
+                        // wallet account_manager); only another wallet's first send does.
+                        text: qsTr("This account hasn't received anything yet. Your other accounts "
+                                   + "in this wallet can send to it as it is. From anywhere else: "
+                                   + "bridge in from the Blockchain app, or share this key with a "
+                                   + "sender using the LEZ command-line wallet (--to-initial-key). "
+                                   + "After the first transfer, the address is enough.")
                         color: Theme.palette.textTertiary
                         font.pixelSize: Theme.typography.secondaryText
                     }
