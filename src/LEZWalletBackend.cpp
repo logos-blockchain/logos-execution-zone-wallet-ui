@@ -468,6 +468,15 @@ QString LEZWalletBackend::getPublicAccountKey(QString accountIdHex)
     return m_logos->lez_core.get_public_account_initial_key(accountIdHex);
 }
 
+QString LEZWalletBackend::publicAccountOnChain(QString accountIdHex)
+{
+    // get_account_public asks the sequencer for the account: JSON when the chain has it. It
+    // can't say "no": lez_core 0.8.0 maps both AccountNotFound and NetworkError to "", so an
+    // empty answer may only mean the sequencer is unreachable.
+    const QString json = m_logos->lez_core.get_account_public(accountIdHex).trimmed();
+    return json.startsWith(QLatin1Char('{')) ? QStringLiteral("yes") : QStringLiteral("unknown");
+}
+
 QString LEZWalletBackend::getPrivateAccountKeys(QString accountIdHex)
 {
     return m_logos->lez_core.get_private_account_keys(accountIdHex);

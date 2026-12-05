@@ -38,6 +38,7 @@ public slots:
     QString getBalance(QString accountIdHex, bool isPublic) override;
     void refreshBalances() override;
     QString getPublicAccountKey(QString accountIdHex) override;
+    QString publicAccountOnChain(QString accountIdHex) override;
     QString getPrivateAccountKeys(QString accountIdHex) override;
     bool syncToBlock(quint64 blockId) override;
     QString transferPublic(QString fromHex, QString toHex, QString amountStr, QString feeParamsJson, bool dryRun) override;
