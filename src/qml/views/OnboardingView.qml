@@ -31,6 +31,7 @@ ColumnLayout {
     // "I already have a wallet" with no saved paths: ask for the wallet in lez_core's default
     // folder, offered only when both of its files are there.
     signal defaultPathsWanted()
+    signal exploreRequested()
 
     function unlockFailed(message) { welcomePage.unlockFailed(message) }
     function offerDefaultPaths(config, storage) {
@@ -170,6 +171,7 @@ ColumnLayout {
         storagePath: root.savedStoragePath
         busy: root.unlockBusy
         onUnlockRequested: (password) => root.unlockWallet(password)
+        onExploreRequested: root.exploreRequested()
         onSetupRequested: {
             root.createError = ""
             root.openError = ""
