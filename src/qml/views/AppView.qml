@@ -6,9 +6,12 @@ import Logos.Theme
 import Logos.Controls
 
 // The unlocked LEZ app's wallet pages, one per tab: Accounts, Send, Bridge, Settings.
-// Each is a 560 column, as in the other wallet apps.
+// Each is a centred column, at most pageMaxWidth wide, as in the other wallet apps.
 Item {
     id: root
+
+    // The page column's cap, as in the Blockchain app's Send.
+    readonly property int pageMaxWidth: 560
 
     // "balance", "send", "bridge" or "settings".
     property string page: "balance"
@@ -70,7 +73,8 @@ Item {
         currentIndex: ["balance", "send", "bridge", "settings"].indexOf(root.page)
 
         // ---- Accounts ----
-        // The list and the account page scroll, and their bars belong at the tab's edge, so each centres its own 560 column inside a full-width scroll view.
+        // The list and the account page scroll, and their bars belong at the tab's edge,
+        // so each centres its own column inside a full-width scroll view.
         Item {
             objectName: "lezPageBalance"
             AccountsPanel {
@@ -114,7 +118,7 @@ Item {
                 id: sendColumn
                 x: Math.round((sendScroll.availableWidth - width) / 2)
                 y: Theme.spacing.large
-                width: Math.min(560, sendScroll.availableWidth - 2 * Theme.spacing.xlarge)
+                width: Math.min(root.pageMaxWidth, sendScroll.availableWidth - 2 * Theme.spacing.xlarge)
                 spacing: Theme.spacing.medium
 
                 TransferTypesPanel {
@@ -148,7 +152,7 @@ Item {
 
         // ---- Bridge ----
         // The deposit steps run long, and the scroll bar belongs at the
-        // tab's edge, so the 560 column is centred inside a full-width scroll view.
+        // tab's edge, so the column is centred inside a full-width scroll view.
         LogosScrollView {
             id: bridgeScroll
             objectName: "lezPageBridge"
@@ -159,7 +163,7 @@ Item {
                 id: bridgeColumn
                 x: Math.round((bridgeScroll.availableWidth - width) / 2)
                 y: Theme.spacing.large
-                width: Math.min(560, bridgeScroll.availableWidth - 2 * Theme.spacing.xlarge)
+                width: Math.min(root.pageMaxWidth, bridgeScroll.availableWidth - 2 * Theme.spacing.xlarge)
                 spacing: Theme.spacing.medium
 
                 BridgePanel {
@@ -185,7 +189,7 @@ Item {
         }
 
         // ---- Settings ----
-        // Full-width scroll with the 560 column centred, as Bridge.
+        // Full-width scroll with the column centred, as Bridge.
         LogosScrollView {
             id: settingsScroll
             objectName: "lezPageSettings"
@@ -196,7 +200,7 @@ Item {
                 id: settingsColumn
                 x: Math.round((settingsScroll.availableWidth - width) / 2)
                 y: Theme.spacing.large
-                width: Math.min(560, settingsScroll.availableWidth - 2 * Theme.spacing.xlarge)
+                width: Math.min(root.pageMaxWidth, settingsScroll.availableWidth - 2 * Theme.spacing.xlarge)
 
                 SettingsView {
                     Layout.fillWidth: true

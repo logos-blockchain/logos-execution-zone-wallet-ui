@@ -1,4 +1,8 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
+
+import Logos.Theme
 
 import "../qrcodegen.js" as QrGen
 
@@ -39,17 +43,18 @@ Rectangle {
 
     // Literal colours, not Theme: an inverted code (dark theme) does not scan.
     color: "#ffffff"
-    radius: 4
+    radius: Theme.spacing.radiusSmall
     implicitWidth: qr ? cell * (qr.size + quiet * 2) : 0
     implicitHeight: implicitWidth
 
     Repeater {
         model: root.runs
         Rectangle {
+            id: run
             required property var modelData
-            x: (modelData[0] + root.quiet) * root.cell
-            y: (modelData[1] + root.quiet) * root.cell
-            width: modelData[2] * root.cell
+            x: (run.modelData[0] + root.quiet) * root.cell
+            y: (run.modelData[1] + root.quiet) * root.cell
+            width: run.modelData[2] * root.cell
             height: root.cell
             color: "#000000"
         }
