@@ -1,5 +1,6 @@
 import QtQuick
 
+import Logos.Theme
 import Logos.Controls
 import "../Base58.js" as Base58
 import "../Format.js" as Format
@@ -23,6 +24,9 @@ LogosComboBox {
 
     delegate: AccountDelegate {
         width: root.popupItem ? root.popupItem.availableWidth : root.width
+        // The account list sits in a padded panel; a popup row needs its own inset.
+        leftPadding: Theme.spacing.medium
+        rightPadding: Theme.spacing.medium
         highlighted: root.highlightedIndex === index
         hoverEnabled: true
     }

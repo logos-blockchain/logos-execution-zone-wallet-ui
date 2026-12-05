@@ -1,5 +1,15 @@
 #include "LEZWalletBackend.h"
 
+#include <QEventLoop>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QRegularExpression>
+#include <QUrl>
+
+
 #include <algorithm>
 #include <QAbstractItemModel>
 #include <QClipboard>
@@ -404,6 +414,39 @@ QString LEZWalletBackend::getBalance(QString accountIdHex, bool isPublic)
 QString LEZWalletBackend::getPublicAccountKey(QString accountIdHex)
 {
     return m_logos->lez_core.get_public_account_initial_key(accountIdHex);
+}
+
+QString LEZWalletBackend::getChannelId()
+{
+    QString addr = sequencerAddr();
+    if (addr.isEmpty())
+        addr = m_logos->lez_core.get_sequencer_addr();
+    const QUrl url(addr);
+    if (!url.isValid() || url.scheme().isEmpty())
+        return QString();
+
+    QNetworkAccessManager nam;
+    QNetworkRequest req(url);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setTransferTimeout(10000);
+    QNetworkReply* reply = nam.post(req, QByteArrayLiteral(
+        R"({"jsonrpc":"2.0","id":1,"method":"getChannelId","params":[]})"));
+    QEventLoop loop;
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    loop.exec();
+
+    QString channel;
+    if (reply->error() == QNetworkReply::NoError) {
+        const QString result = QJsonDocument::fromJson(reply->readAll()).object()
+                                   .value(QStringLiteral("result")).toString().trimmed().toLower();
+        static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
+        if (hex.match(result).hasMatch())
+            channel = result;
+    } else {
+        qWarning() << "LEZWalletBackend: getChannelId failed:" << reply->errorString();
+    }
+    reply->deleteLater();
+    return channel;
 }
 
 QString LEZWalletBackend::getPrivateAccountKeys(QString accountIdHex)
