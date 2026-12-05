@@ -81,7 +81,7 @@ Item {
         id: scroll
         anchors.fill: parent
         // The scroll view spans the tab, so its bar sits at the window's edge; the content is
-        // the 560 column, centred, as PageColumn lays out the other tabs.
+        // the page column, centred, as on the other tabs.
         contentWidth: availableWidth
         contentHeight: column.implicitHeight + 2 * Theme.spacing.large
 

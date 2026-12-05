@@ -6,8 +6,7 @@ import Logos.Theme
 import Logos.Controls
 
 // The unlocked LEZ app's wallet pages, one per tab: Accounts, Send, Bridge, Settings.
-// Each is a 560 column, as in the other wallet apps. Same
-// inputs and outputs as the old two-pane DashboardView, so the parent's wiring is unchanged.
+// Each is a 560 column, as in the other wallet apps.
 Item {
     id: root
 
@@ -71,8 +70,7 @@ Item {
         currentIndex: ["balance", "send", "bridge", "settings"].indexOf(root.page)
 
         // ---- Accounts ----
-        // Not a PageColumn: the list and the account page scroll, and their bars belong at the
-        // tab's edge, so each centres its own 560 column inside a full-width scroll view.
+        // The list and the account page scroll, and their bars belong at the tab's edge, so each centres its own 560 column inside a full-width scroll view.
         Item {
             objectName: "lezPageBalance"
             AccountsPanel {
@@ -149,7 +147,7 @@ Item {
         }
 
         // ---- Bridge ----
-        // Not a PageColumn: the deposit steps run long, and the scroll bar belongs at the
+        // The deposit steps run long, and the scroll bar belongs at the
         // tab's edge, so the 560 column is centred inside a full-width scroll view.
         LogosScrollView {
             id: bridgeScroll
