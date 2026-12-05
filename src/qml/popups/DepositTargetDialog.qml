@@ -7,7 +7,7 @@ import Logos.Controls
 
 import "../controls"
 
-// Answers another app's lez.deposit_target request: the user picks which public account receives
+// Answers another app's lez.choose_deposit_account request: the user picks which public account receives
 // a deposit from the Logos Blockchain. The wallet then hands back the account and its deposit code,
 // so the requesting app never handles keys. Public accounts only: deposits arrive public.
 LogosDialog {

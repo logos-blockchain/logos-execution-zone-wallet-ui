@@ -11,7 +11,7 @@ import "../Base58.js" as Base58
 // Deposit from the Logos Blockchain into a public account. The deposit itself is made in a
 // Logos Blockchain wallet; this shows the two values it needs, with Copy: the deposit code
 // (bridge metadata naming the account: base58 of 01 00 00 + its 32-byte key commitment) and the
-// channel this wallet's sequencer reads. A Blockchain app that asks for lez.deposit_target gets
+// channel this wallet's sequencer reads. A Blockchain app that asks for lez.choose_deposit_account gets
 // both without any copying.
 ColumnLayout {
     id: root

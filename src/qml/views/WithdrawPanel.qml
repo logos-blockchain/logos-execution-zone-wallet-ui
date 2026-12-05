@@ -83,15 +83,15 @@ Item {
                     placeholderText: qsTr("Recipient's public key (hex)")
                 }
 
-                // Ask a Blockchain app for one of the user's own accounts (blockchain.withdraw_target)
+                // Ask a Blockchain app for one of the user's own accounts (blockchain.receive_address)
                 // instead of pasting a key. Without such an app the shell offers to install one.
                 LogosButton {
                     objectName: "withdrawChooseAccount"
                     text: qsTr("Choose in Blockchain app")
                     onClicked: {
                         d.pickNote = ""
-                        logos.request("blockchain.withdraw_target", {}, function (res) {
-                            const key = res.ok && res.data ? String(res.data.public_key_hex || "").trim() : ""
+                        logos.request("blockchain.receive_address", {}, function (res) {
+                            const key = res.ok && res.data ? String(res.data.address || "").trim().replace(/^0x/, "") : ""
                             if (/^[0-9a-fA-F]{64}$/.test(key))
                                 toField.text = key.toLowerCase()
                             else if (!res.ok && res.error === "unavailable")

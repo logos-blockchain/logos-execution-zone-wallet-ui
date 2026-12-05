@@ -223,7 +223,7 @@ Rectangle {
         }
     }
 
-    // Another app asks where a deposit from the Logos Blockchain should land (lez.deposit_target).
+    // Another app asks where a deposit from the Logos Blockchain should land (lez.choose_deposit_account).
     // The user picks a public account here; the answer carries its deposit code (the bridge
     // metadata: base58 of 01 00 00 + the account's 32-byte key commitment) and the channel this
     // wallet's sequencer reads, so the requester never builds either. A request that arrives before
@@ -289,7 +289,7 @@ Rectangle {
     Connections {
         target: logos
         function onIntentRequested(requestId, intent, params, requesterName) {
-            if (intent === "lez.deposit_target")
+            if (intent === "lez.choose_deposit_account")
                 depositTarget.receive(requestId, requesterName)
         }
     }

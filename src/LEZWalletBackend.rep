@@ -21,7 +21,7 @@ class LEZWalletBackend
     SLOT(QString getPublicAccountKey(QString accountIdHex))
     SLOT(QString getPrivateAccountKeys(QString accountIdHex))
     // The channel the wallet's sequencer reads deposits from (its getChannelId), as 64 lowercase
-    // hex characters, or "" when the sequencer can't be reached. Used to answer lez.deposit_target.
+    // hex characters, or "" when the sequencer can't be reached. Used to answer lez.choose_deposit_account.
     SLOT(QString getChannelId())
     SLOT(bool syncToBlock(quint64 blockId))
 
