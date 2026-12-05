@@ -181,8 +181,9 @@ Rectangle {
                     } else {
                         var message = obj && obj.error ? obj.error : raw
                         var m = String(message || "").match(/wallet FFI error (\d+)/)
+                        // detail: the wallet's own words, which the code alone loses.
                         onResult({ ok: false, report: null, error: ffiErrors.format(message),
-                                   code: m ? parseInt(m[1]) : -1 })
+                                   code: m ? parseInt(m[1]) : -1, detail: String(message || "") })
                     }
                 },
                 function(error) {

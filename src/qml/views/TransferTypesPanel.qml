@@ -118,6 +118,12 @@ Item {
         // cover the fee, 26 would revert. Those stop Send; anything else (a network hiccup)
         // doesn't, the send itself says what happened.
         property int estimateCode: 0
+        // The wallet's own words for a failed estimate, before they are put plainly.
+        property string estimateDetail: ""
+        // LEZ v0.4.1: the first public transfer to an account the chain has never seen must
+        // carry its initial key, and Send can only send to an address, so the dry run fails.
+        readonly property bool recipientNotAdmitted: /declared public but not admitted/.test(
+            revertReason + "\n" + estimateDetail + "\n" + estimateError)
         readonly property var fee: estimate && estimate.fee ? estimate.fee : null
         readonly property var dryRun: estimate && estimate.dry_run ? estimate.dry_run : null
         readonly property bool publicFee: fee !== null && fee.kind === "public"
@@ -151,6 +157,7 @@ Item {
         // A send the estimate already knows fails: Send stays off.
         readonly property bool blocked: revertReason.length > 0 || cantCover || maxFeeTooLow
                                         || estimateCode === 12 || estimateCode === 21 || estimateCode === 26
+                                        || recipientNotAdmitted
         // Ready to send: the form is filled in and the estimate is clean.
         // The fee is calculated (or there's no estimator to calculate it).
         readonly property bool feeReady: !estimating && (estimate !== null || !root.estimateFee)
@@ -249,6 +256,7 @@ Item {
         d.estimate = null
         d.estimateError = ""
         d.estimateCode = 0
+        d.estimateDetail = ""
         d.estimating = d.currentRequest() !== null && !!root.estimateFee
         estimateTimer.restart()
     }
@@ -290,6 +298,7 @@ Item {
             d.estimate = res.ok ? res.report : null
             d.estimateError = res.ok ? "" : (res.error || "")
             d.estimateCode = res.ok ? 0 : (res.code || -1)
+            d.estimateDetail = res.ok ? "" : String(res.detail || "")
         }
         if (d.tier === "fast") {
             // Fast tips about the Market fee: price Market first.
@@ -557,6 +566,8 @@ Item {
             visible: !!root.estimateFee
             // Ours first, in plain words; the sequencer's own reason only when we have none.
             error: d.estimating ? ""
+                 : d.recipientNotAdmitted
+                   ? qsTr("This account hasn't received anything yet. Ask the owner for their initial key, or have them bridge in first.")
                  : d.cantCover
                    ? (d.sendableLepta.length > 0 && d.sendableLepta !== "0"
                       ? qsTr("Not enough for this amount plus the fee. You can send up to %1.").arg(Units.format(d.sendableLepta))
