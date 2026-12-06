@@ -16,6 +16,10 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QRegularExpression>
+#include <QNetworkRequest>
+#include <QNetworkReply>
+#include <QNetworkAccessManager>
 #include <QUrl>
 
 #include "logos_api.h"
@@ -23,6 +27,7 @@
 #include "logos_sdk.h"
 
 namespace {
+constexpr int POLL_INTERVAL_MS = 15000;
     const char SETTINGS_ORG[] = "Logos";
     const char SETTINGS_APP[] = "ExecutionZoneWalletUI";
     const char CONFIG_PATH_KEY[] = "configPath";
@@ -30,6 +35,11 @@ namespace {
     const char LEZ_MODULE[] = "lez_core";
     const char TESTNET_URL[] = "https://testnet.lez.logos.co";
     const char LOCALHOST_URL[] = "http://127.0.0.1:3040";
+    // The developers' pre-release network: seq-0 of the v0.4.0-rc3 devnet deployment, until it
+    // has a DNS name. Users get testnet by default.
+    const char DEVNET_URL[] = "http://46.225.45.199:3040";
+    // The devnet's indexer, on the sequencers' host (LEZ v0.4.0-rc3 devnet announcement).
+    constexpr int DEVNET_INDEXER_PORT = 8779;
     const int WALLET_FFI_SUCCESS = 0;
     // wallet_ffi_open: the storage did not decrypt (wrong password, or a damaged file).
     const int WALLET_FFI_WRONG_PASSWORD = 25;
@@ -148,6 +158,8 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     setCurrentBlockHeight(0);
     setTestnetUrl(QString::fromLatin1(TESTNET_URL));
     setLocalhostUrl(QString::fromLatin1(LOCALHOST_URL));
+    setDevnetUrl(QString::fromLatin1(DEVNET_URL));
+    setSyncProblem(QString());
 
     // Load persisted config/storage paths.
     QSettings s(SETTINGS_ORG, SETTINGS_APP);
@@ -159,6 +171,13 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     setNeedsPassword(false);
     setIsStartupResolved(false);
     QTimer::singleShot(0, this, [this]() { resolveStartup(0); });
+
+    // The Explorer tab: works with no wallet open; owns the read-only sequencer.
+    m_explorer = new ExplorerService(m_logos, this);
+    connect(m_explorer, &ExplorerService::stateChanged, this, &LEZWalletBackend::forwardExplorerState);
+    connect(m_explorer, &ExplorerService::error, this, &LEZWalletBackend::explorerError);
+    forwardExplorerState();
+    QTimer::singleShot(0, this, [this]() { m_explorer->start(); });
 
     // Save wallet when app quits; host may not call destructors so this is best-effort.
     connect(qApp, &QCoreApplication::aboutToQuit, this,
@@ -278,6 +297,15 @@ void LEZWalletBackend::finishOpeningWallet()
 {
     setNeedsPassword(false);
     setIsWalletOpen(true);
+    if (!m_pollTimer) {
+        m_pollTimer = new QTimer(this);
+        m_pollTimer->setInterval(POLL_INTERVAL_MS);
+        connect(m_pollTimer, &QTimer::timeout, this, [this]() {
+            if (isWalletOpen() && !m_syncing)
+                refreshBalances();
+        });
+    }
+    m_pollTimer->start();
     QTimer::singleShot(0, this, [this]() {
         m_accountModel->replaceFromVariantList(buildEnrichedAccountList());
         fetchAndUpdateBlockHeights();
@@ -333,12 +361,18 @@ void LEZWalletBackend::syncNextChunk()
     if (static_cast<quint64>(lastVal) <= synced) {
         qWarning() << "LEZWalletBackend: sync made no progress at block" << synced
                    << "(target" << m_syncTarget << "), stopping.";
+        // lez_core logs the cause (often a parse error: a sequencer on another LEZ version)
+        // but returns no text, so say what the person can check.
+        setSyncProblem(tr("Sync stopped at block %1 of %2. The sequencer's blocks don't read "
+                          "as this wallet's LEZ version: check the network.")
+                           .arg(synced).arg(m_syncTarget));
         m_syncing = false;
         updateBalances();
         return;
     }
 
     setLastSyncedBlock(lastVal);
+    setSyncProblem(QString());
     QTimer::singleShot(0, this, &LEZWalletBackend::syncNextChunk);
 }
 
@@ -370,14 +404,65 @@ void LEZWalletBackend::fetchAndUpdateBlockHeights()
         setLastSyncedBlock(lastVal);
     if (currentBlockHeight() != currentVal)
         setCurrentBlockHeight(currentVal);
+    // Height 0 from an open wallet: the sequencer didn't answer.
+    if (isWalletOpen() && currentVal <= 0)
+        setSyncProblem(tr("Can't reach the sequencer at %1. Balances may be out of date.")
+                           .arg(m_logos->lez_core.get_sequencer_addr()));
+    else if (currentVal > 0 && syncProblem().startsWith(tr("Can't reach")))
+        setSyncProblem(QString());
 }
 
 
 void LEZWalletBackend::refreshSequencerAddr()
 {
     const QString addr = m_logos->lez_core.get_sequencer_addr();
-    if (sequencerAddr() != addr)
+    if (sequencerAddr() != addr) {
         setSequencerAddr(addr);
+        setChannelId(QString());
+    }
+    if (!addr.isEmpty() && channelId().isEmpty())
+        fetchChannelId();
+
+    // The Explorer reads from the network's indexer when it has one we know of; the
+    // in-app sequencer can't start yet (logos-execution-zone-module#80). Devnet only for
+    // now: testnet's indexer address comes with the v0.4 launch.
+    QString indexer;
+    const QUrl seq(addr), devnet(QString::fromLatin1(DEVNET_URL));
+    if (!addr.isEmpty() && seq.host() == devnet.host()) {
+        QUrl idx;
+        idx.setScheme(seq.scheme());
+        idx.setHost(seq.host());
+        idx.setPort(DEVNET_INDEXER_PORT);
+        indexer = idx.toString();
+    }
+    m_explorer->setIndexerUrl(indexer);
+}
+
+// The channel a deposit has to name: asked of the sequencer itself (getChannelId), since
+// lez_core has no call for it and each network (testnet, devnet, a local one) has its own.
+void LEZWalletBackend::fetchChannelId()
+{
+    const QUrl url(sequencerAddr());
+    if (!url.isValid() || url.scheme().isEmpty())
+        return;
+    if (!m_net)
+        m_net = new QNetworkAccessManager(this);
+    QNetworkRequest req(url);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setTransferTimeout(8000);
+    QNetworkReply* reply = m_net->post(
+        req, QByteArrayLiteral(R"({"jsonrpc":"2.0","id":1,"method":"getChannelId","params":[]})"));
+    const QString askedOf = sequencerAddr();
+    connect(reply, &QNetworkReply::finished, this, [this, reply, askedOf]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError || sequencerAddr() != askedOf)
+            return;
+        const QString id = QJsonDocument::fromJson(reply->readAll()).object()
+                               .value(QStringLiteral("result")).toString();
+        static const QRegularExpression hex64(QStringLiteral("^[0-9a-fA-F]{64}$"));
+        if (hex64.match(id).hasMatch())
+            setChannelId(id.toLower());
+    });
 }
 
 QString LEZWalletBackend::createAccountPublic()
@@ -406,6 +491,15 @@ QString LEZWalletBackend::getPublicAccountKey(QString accountIdHex)
     return m_logos->lez_core.get_public_account_initial_key(accountIdHex);
 }
 
+QString LEZWalletBackend::publicAccountOnChain(QString accountIdHex)
+{
+    // get_account_public asks the sequencer for the account: JSON when the chain has it. It
+    // can't say "no": lez_core 0.8.0 maps both AccountNotFound and NetworkError to "", so an
+    // empty answer may only mean the sequencer is unreachable.
+    const QString json = m_logos->lez_core.get_account_public(accountIdHex).trimmed();
+    return json.startsWith(QLatin1Char('{')) ? QStringLiteral("yes") : QStringLiteral("unknown");
+}
+
 QString LEZWalletBackend::getPrivateAccountKeys(QString accountIdHex)
 {
     return m_logos->lez_core.get_private_account_keys(accountIdHex);
@@ -424,6 +518,21 @@ QString LEZWalletBackend::transferPublic(QString fromHex, QString toHex, QString
     return m_logos->lez_core.transfer_public(fromHex, toHex, amountHex, feeParamsJson, dryRun);
 }
 
+namespace {
+// Marks lez_core busy for the Explorer while a send makes its proof (not for a dry run,
+// which proves nothing), so its polls don't read the silence as "sequencer not running".
+class LezBusyGuard {
+public:
+    LezBusyGuard(ExplorerService* explorer, bool proving) : m_explorer(proving ? explorer : nullptr)
+    {
+        if (m_explorer) m_explorer->setLezBusy(true);
+    }
+    ~LezBusyGuard() { if (m_explorer) m_explorer->setLezBusy(false); }
+private:
+    ExplorerService* m_explorer;
+};
+} // namespace
+
 QString LEZWalletBackend::transferPrivate(QString fromHex, QString toHex, QString amountStr, QString feeParamsJson, bool dryRun)
 {
     const QString amountHex = amountToLe16Hex(amountStr);
@@ -437,6 +546,7 @@ QString LEZWalletBackend::transferPrivate(QString fromHex, QString toHex, QStrin
             keysPayload = resolved;
     }
 
+    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_private",
         QVariantList{fromHex.trimmed(), keysPayload, amountHex, feeParamsJson, dryRun},
@@ -447,6 +557,7 @@ QString LEZWalletBackend::transferPrivateOwned(QString fromHex, QString toHex, Q
 {
     const QString amountHex = amountToLe16Hex(amountStr);
     if (amountHex.isEmpty()) return QStringLiteral("Error: Invalid amount.");
+    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_private_owned",
         QVariantList{fromHex.trimmed(), toHex.trimmed(), amountHex, feeParamsJson, dryRun},
@@ -466,6 +577,7 @@ QString LEZWalletBackend::transferShielded(QString fromHex, QString toKeysJson, 
             keysPayload = resolved;
     }
 
+    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_shielded",
         QVariantList{fromHex.trimmed(), keysPayload, amountHex, feeParamsJson, dryRun},
@@ -476,6 +588,7 @@ QString LEZWalletBackend::transferShieldedOwned(QString fromHex, QString toHex, 
 {
     const QString amountHex = amountToLe16Hex(amountStr);
     if (amountHex.isEmpty()) return QStringLiteral("Error: Invalid amount.");
+    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_shielded_owned",
         QVariantList{fromHex.trimmed(), toHex.trimmed(), amountHex, feeParamsJson, dryRun},
@@ -486,6 +599,7 @@ QString LEZWalletBackend::transferDeshielded(QString fromHex, QString toHex, QSt
 {
     const QString amountHex = amountToLe16Hex(amountStr);
     if (amountHex.isEmpty()) return QStringLiteral("Error: Invalid amount.");
+    const LezBusyGuard busy(m_explorer, !dryRun);
     return m_logosAPI->getClient(LEZ_MODULE)->invokeRemoteMethod(
         LEZ_MODULE, "transfer_deshielded",
         QVariantList{fromHex.trimmed(), toHex.trimmed(), amountHex, feeParamsJson, dryRun},
@@ -533,9 +647,23 @@ void LEZWalletBackend::applySequencerAddrToConfig(const QString& configPath, con
 
 QString LEZWalletBackend::createNew(QString password, QString sequencerAddr)
 {
-    const QString walletDir = defaultWalletDir();
-    if (walletDir.isEmpty())
+    const QString defaultDir = defaultWalletDir();
+    if (defaultDir.isEmpty())
         return createFailed(tr("Could not reach the wallet module. Please try again."));
+
+    // A second wallet (another network, say) goes next to the first, in wallet-2,
+    // wallet-3, ...: never over an existing one. The first stays where it is, and
+    // "I already have a wallet" still finds it in the default folder.
+    QString walletDir = defaultDir;
+    for (int n = 2; QFile::exists(QDir(walletDir).filePath(QStringLiteral("storage.json"))); ++n) {
+        if (n > 99)
+            return createFailed(tr("Too many wallets next to %1. Move some away and try again.")
+                                    .arg(defaultDir));
+        walletDir = defaultDir + QStringLiteral("-%1").arg(n);
+    }
+    if (walletDir != defaultDir)
+        qInfo() << "LEZWalletBackend: a wallet already exists at" << defaultDir
+                << "-- creating the new one at" << walletDir;
 
     const QString localConfigPath = QDir(walletDir).filePath(QStringLiteral("config.json"));
     const QString localStoragePath = QDir(walletDir).filePath(QStringLiteral("storage.json"));
@@ -772,3 +900,30 @@ void LEZWalletBackend::lookForDefaultWallet()
     }
     setIsStartupResolved(true);
 }
+
+// ---- Explorer tab ----------------------------------------------------------
+
+void LEZWalletBackend::forwardExplorerState()
+{
+    setExplorerRecentBlocks(m_explorer->recentBlocks());
+    setExplorerChainHeight(m_explorer->chainHeight());
+    setExplorerConnectionStatus(m_explorer->connectionStatus());
+    setExplorerSyncStatus(m_explorer->syncStatus());
+    setExplorerConfigText(m_explorer->configText());
+    setExplorerDefaultConfig(m_explorer->defaultConfig());
+    setExplorerIndexerUrl(m_explorer->indexerUrl());
+}
+
+bool LEZWalletBackend::explorerApplyConfigJson(QString json) { return m_explorer->applyConfigJson(json); }
+bool LEZWalletBackend::explorerResetSequencerCache() { return m_explorer->resetSequencerCache(); }
+void LEZWalletBackend::explorerRefreshBlocks() { m_explorer->refreshBlocks(); }
+void LEZWalletBackend::explorerLoadMoreBlocks() { m_explorer->loadMoreBlocks(); }
+QVariantMap LEZWalletBackend::explorerGetBlockById(QString id) { return m_explorer->getBlockById(id); }
+QVariantMap LEZWalletBackend::explorerGetBlockByHash(QString hash) { return m_explorer->getBlockByHash(hash); }
+QVariantMap LEZWalletBackend::explorerGetTransaction(QString hash) { return m_explorer->getTransaction(hash); }
+QVariantMap LEZWalletBackend::explorerGetAccount(QString accountId) { return m_explorer->getAccount(accountId); }
+QVariantList LEZWalletBackend::explorerGetTransactionsByAccount(QString accountId, int offset, int limit)
+{
+    return m_explorer->getTransactionsByAccount(accountId, offset, limit);
+}
+QVariantMap LEZWalletBackend::explorerSearch(QString query) { return m_explorer->search(query); }

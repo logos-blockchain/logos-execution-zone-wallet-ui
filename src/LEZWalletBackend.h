@@ -2,11 +2,13 @@
 #define LEZ_WALLET_BACKEND_H
 
 #include <QObject>
+#include <QTimer>
 #include <QString>
 
 #include "rep_LEZWalletBackend_source.h"
 
 #include "LEZAccountFilterModel.h"
+#include "explorer/ExplorerService.h"
 #include "LEZWalletAccountModel.h"
 
 class LogosAPI;
@@ -37,6 +39,7 @@ public slots:
     QString getBalance(QString accountIdHex, bool isPublic) override;
     void refreshBalances() override;
     QString getPublicAccountKey(QString accountIdHex) override;
+    QString publicAccountOnChain(QString accountIdHex) override;
     QString getPrivateAccountKeys(QString accountIdHex) override;
     bool syncToBlock(quint64 blockId) override;
     QString transferPublic(QString fromHex, QString toHex, QString amountStr, QString feeParamsJson, bool dryRun) override;
@@ -54,12 +57,26 @@ public slots:
     bool checkLabelAvailable(QString label) override;
     QString addLabel(QString label, QString accountIdHex, bool isPublic) override;
 
+    // Explorer tab: forwarded to m_explorer.
+    bool explorerApplyConfigJson(QString json) override;
+    bool explorerResetSequencerCache() override;
+    void explorerRefreshBlocks() override;
+    void explorerLoadMoreBlocks() override;
+    QVariantMap explorerGetBlockById(QString id) override;
+    QVariantMap explorerGetBlockByHash(QString hash) override;
+    QVariantMap explorerGetTransaction(QString hash) override;
+    QVariantMap explorerGetAccount(QString accountId) override;
+    QVariantList explorerGetTransactionsByAccount(QString accountId, int offset, int limit) override;
+    QVariantMap explorerSearch(QString query) override;
+
 private slots:
     void syncNextChunk();
 
 private:
     void persistConfigPath(const QString& path);
     void persistStoragePath(const QString& path);
+    void forwardExplorerState();
+    ExplorerService* m_explorer = nullptr;
     void resolveStartup(int attempt);
     void lookForDefaultWallet();
     void clearSavedPaths();
@@ -81,6 +98,11 @@ private:
     void finishOpeningWallet();
 
     bool m_syncing = false;
+    // Re-reads heights and balances while a wallet is open, so the Balance tab and the network
+    // badge keep up without a Refresh button (incoming deposits, transfers to us).
+    QTimer* m_pollTimer = nullptr;
+    class QNetworkAccessManager* m_net = nullptr;
+    void fetchChannelId();
     quint64 m_syncTarget = 0;
     static constexpr quint64 SYNC_CHUNK_SIZE = 100;
 

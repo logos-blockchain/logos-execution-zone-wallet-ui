@@ -10,6 +10,14 @@
   "icon": "src/icons/lez_wallet.png",
   "view": "qml/ExecutionZoneWalletView.qml",
   "dependencies": [{"name": "lez_core", "version": ">=0.8.0"}],
+  "provides": [
+    {"intent": "lez.choose_deposit_account"}
+  ],
+  "uses": [
+    {"intent": "blockchain.receive_address", "cardinality": "single"},
+    {"intent": "basecamp.apps.launch"},
+    {"intent": "blockchain.bridge", "cardinality": "single"}
+  ],
   "nix": {
     "packages": {
       "build": [],

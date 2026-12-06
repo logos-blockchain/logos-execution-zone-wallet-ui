@@ -1,3 +1,6 @@
+#include <QVariantList>
+#include <QVariantMap>
+
 class LEZWalletBackend
 {
     PROP(bool isWalletOpen READONLY)
@@ -12,6 +15,12 @@ class LEZWalletBackend
     PROP(QString sequencerAddr READONLY)
     PROP(QString testnetUrl READONLY)
     PROP(QString localhostUrl READONLY)
+    PROP(QString devnetUrl READONLY)
+    // Why the wallet isn't keeping up with the chain, in words; "" when it is.
+    PROP(QString syncProblem READONLY)
+    // The LEZ channel on the Logos Blockchain this wallet's sequencer posts to (hex), as its
+    // getChannelId answers; empty until known. Deposits into LEZ name this channel.
+    PROP(QString channelId READONLY)
 
     SLOT(QString createAccountPublic())
     SLOT(QString createAccountPrivate())
@@ -19,6 +28,10 @@ class LEZWalletBackend
     SLOT(QString getBalance(QString accountIdHex, bool isPublic))
     SLOT(void refreshBalances())
     SLOT(QString getPublicAccountKey(QString accountIdHex))
+    // Whether the chain already has this public account: "yes" when the sequencer returns it,
+    // else "unknown" (never "no": lez_core 0.8.0 answers "" both when the account isn't on chain
+    // and when the sequencer can't be reached).
+    SLOT(QString publicAccountOnChain(QString accountIdHex))
     SLOT(QString getPrivateAccountKeys(QString accountIdHex))
     SLOT(bool syncToBlock(quint64 blockId))
 
@@ -46,4 +59,31 @@ class LEZWalletBackend
 
     SLOT(bool checkLabelAvailable(QString label))
     SLOT(QString addLabel(QString label, QString accountIdHex, bool isPublic))
+
+    // ---- Explorer (the LEZ app's Explorer tab; logic in explorer/ExplorerService) ----
+    // Recent blocks, newest first; the 2 s tip poll prepends, "Load more" appends.
+    PROP(QVariantList explorerRecentBlocks READONLY)
+    PROP(qlonglong explorerChainHeight=0 READONLY)
+    // "Connecting" / "Connected" / "Error".
+    PROP(QString explorerConnectionStatus READONLY)
+    // { state: Stopped|Starting|Syncing|CaughtUp|Error|Stalled, blockId, error }.
+    PROP(QVariantMap explorerSyncStatus READONLY)
+    // The read-only sequencer's config JSON in effect, and the built-in default.
+    PROP(QString explorerConfigText READONLY)
+    PROP(QString explorerDefaultConfig READONLY)
+    // The network indexer the Explorer reads from; empty when it uses its own sequencer.
+    PROP(QString explorerIndexerUrl READONLY)
+
+    SLOT(bool explorerApplyConfigJson(QString json))
+    SLOT(bool explorerResetSequencerCache())
+    SLOT(void explorerRefreshBlocks())
+    SLOT(void explorerLoadMoreBlocks())
+    SLOT(QVariantMap explorerGetBlockById(QString id))
+    SLOT(QVariantMap explorerGetBlockByHash(QString hash))
+    SLOT(QVariantMap explorerGetTransaction(QString hash))
+    SLOT(QVariantMap explorerGetAccount(QString accountId))
+    SLOT(QVariantList explorerGetTransactionsByAccount(QString accountId, int offset, int limit))
+    SLOT(QVariantMap explorerSearch(QString query))
+
+    SIGNAL(explorerError(QString message))
 }
