@@ -21,6 +21,9 @@ Item {
     property var accountModel: null
     property var publicAccountModel: null
     property var privateAccountModel: null
+    // A new account of that kind is being made: its New account button waits.
+    property bool creatingPublicAccount: false
+    property bool creatingPrivateAccount: false
     property string transferResult: ""
     property string transferTxHash: ""
     property bool transferResultIsError: false
@@ -108,6 +111,8 @@ Item {
                 lastSyncedBlock: root.lastSyncedBlock
                 currentBlockHeight: root.currentBlockHeight
                 syncProblem: root.syncProblem
+                creatingPublic: root.creatingPublicAccount
+                creatingPrivate: root.creatingPrivateAccount
                 onCreatePublicAccountRequested: root.createPublicAccountRequested()
                 onCreatePrivateAccountRequested: root.createPrivateAccountRequested()
                 onLabelRequested: (accountId, isPublic) => root.labelRequested(accountId, isPublic)
