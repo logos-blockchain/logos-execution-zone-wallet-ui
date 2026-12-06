@@ -19,6 +19,9 @@ Item {
     // --- Public API: data in ---
     property var publicAccountModel: null
     property var privateAccountModel: null
+    // A new account of that kind is being made: its New account button says Creating….
+    property bool creatingPublic: false
+    property bool creatingPrivate: false
     property int lastSyncedBlock: 0
     property int currentBlockHeight: 0
     // Why the wallet isn't keeping up, in words; "" when it is.
@@ -60,6 +63,7 @@ Item {
         property string emptyText: ""
         property var accountsModel: null
         property bool isPublic: true
+        property bool creating: false
         signal addClicked()
         readonly property alias rows: rowRepeater
 
@@ -89,7 +93,8 @@ Item {
                 objectName: card.isPublic ? "lezCreatePublicButton" : "lezCreatePrivateButton"
                 Layout.alignment: Qt.AlignTop
                 compact: true
-                text: card.addLabel
+                text: card.creating ? qsTr("Creating…") : card.addLabel
+                enabled: !card.creating
                 onClicked: card.addClicked()
             }
         }
@@ -197,6 +202,7 @@ Item {
                 emptyText: qsTr("No public accounts yet.")
                 accountsModel: root.publicAccountModel
                 isPublic: true
+                creating: root.creatingPublic
                 onAddClicked: root.createPublicAccountRequested()
             }
 
@@ -211,6 +217,7 @@ Item {
                                         : qsTr("No private accounts yet.")
                 accountsModel: root.privateAccountModel
                 isPublic: false
+                creating: root.creatingPrivate
                 onAddClicked: root.createPrivateAccountRequested()
             }
 

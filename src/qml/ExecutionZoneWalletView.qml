@@ -98,6 +98,10 @@ Rectangle {
     QtObject {
         id: d
         readonly property bool isWalletOpen: backend && backend.isWalletOpen
+        // A new account is being made (a private one takes a while): its New account button
+        // says Creating… until the call returns.
+        property bool creatingPublicAccount: false
+        property bool creatingPrivateAccount: false
         // Until this is true the backend has not finished deciding whether there
         // is a wallet to open, so "not open" carries no information yet.
         readonly property bool isStartupResolved: backend !== null && backend.isStartupResolved
@@ -863,19 +867,31 @@ Rectangle {
                                            { name: "Testnet", url: backend.testnetUrl },
                                            { name: "Localhost", url: backend.localhostUrl }] : []
 
+                creatingPublicAccount: d.creatingPublicAccount
+                creatingPrivateAccount: d.creatingPrivateAccount
                 onCreatePublicAccountRequested: {
                     if (!backend) { console.warn("backend is null"); return }
+                    if (d.creatingPublicAccount) return
+                    d.creatingPublicAccount = true
                     // accountModel updates via NOTIFY when the backend's refreshAccounts()
                     // runs after creation.
                     logos.watch(backend.createAccountPublic(),
-                        null,
-                        function(error) { console.warn("createAccountPublic failed:", error) })
+                        function() { d.creatingPublicAccount = false },
+                        function(error) {
+                            d.creatingPublicAccount = false
+                            console.warn("createAccountPublic failed:", error)
+                        })
                 }
                 onCreatePrivateAccountRequested: {
                     if (!backend) { console.warn("backend is null"); return }
+                    if (d.creatingPrivateAccount) return
+                    d.creatingPrivateAccount = true
                     logos.watch(backend.createAccountPrivate(),
-                        null,
-                        function(error) { console.warn("createAccountPrivate failed:", error) })
+                        function() { d.creatingPrivateAccount = false },
+                        function(error) {
+                            d.creatingPrivateAccount = false
+                            console.warn("createAccountPrivate failed:", error)
+                        })
                 }
                 onFetchBalancesRequested: {
                     if (!backend) { console.warn("backend is null"); return }
