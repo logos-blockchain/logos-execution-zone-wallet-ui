@@ -1,3 +1,6 @@
+#include <QVariantList>
+#include <QVariantMap>
+
 class LEZWalletBackend
 {
     PROP(bool isWalletOpen READONLY)
@@ -12,6 +15,12 @@ class LEZWalletBackend
     PROP(QString sequencerAddr READONLY)
     PROP(QString testnetUrl READONLY)
     PROP(QString localhostUrl READONLY)
+    PROP(QString devnetUrl READONLY)
+    // Why the wallet isn't keeping up with the chain, in words; "" when it is.
+    PROP(QString syncProblem READONLY)
+    // The LEZ channel on the Logos Blockchain this wallet's sequencer posts to (hex), as its
+    // getChannelId answers; empty until known. Deposits into LEZ name this channel.
+    PROP(QString channelId READONLY)
 
     SLOT(QString createAccountPublic())
     SLOT(QString createAccountPrivate())
@@ -19,6 +28,10 @@ class LEZWalletBackend
     SLOT(QString getBalance(QString accountIdHex, bool isPublic))
     SLOT(void refreshBalances())
     SLOT(QString getPublicAccountKey(QString accountIdHex))
+    // Whether the chain already has this public account: "yes" when the sequencer returns it,
+    // else "unknown" (never "no": lez_core 0.8.0 answers "" both when the account isn't on chain
+    // and when the sequencer can't be reached).
+    SLOT(QString publicAccountOnChain(QString accountIdHex))
     SLOT(QString getPrivateAccountKeys(QString accountIdHex))
     SLOT(bool syncToBlock(quint64 blockId))
 

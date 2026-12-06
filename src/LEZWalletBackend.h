@@ -2,6 +2,7 @@
 #define LEZ_WALLET_BACKEND_H
 
 #include <QObject>
+#include <QTimer>
 #include <QString>
 
 #include "rep_LEZWalletBackend_source.h"
@@ -37,6 +38,7 @@ public slots:
     QString getBalance(QString accountIdHex, bool isPublic) override;
     void refreshBalances() override;
     QString getPublicAccountKey(QString accountIdHex) override;
+    QString publicAccountOnChain(QString accountIdHex) override;
     QString getPrivateAccountKeys(QString accountIdHex) override;
     bool syncToBlock(quint64 blockId) override;
     QString transferPublic(QString fromHex, QString toHex, QString amountStr, QString feeParamsJson, bool dryRun) override;
@@ -53,6 +55,7 @@ public slots:
     void copyToClipboard(QString text) override;
     bool checkLabelAvailable(QString label) override;
     QString addLabel(QString label, QString accountIdHex, bool isPublic) override;
+
 
 private slots:
     void syncNextChunk();
@@ -81,6 +84,11 @@ private:
     void finishOpeningWallet();
 
     bool m_syncing = false;
+    // Re-reads heights and balances while a wallet is open, so the Balance tab and the network
+    // badge keep up without a Refresh button (incoming deposits, transfers to us).
+    QTimer* m_pollTimer = nullptr;
+    class QNetworkAccessManager* m_net = nullptr;
+    void fetchChannelId();
     quint64 m_syncTarget = 0;
     static constexpr quint64 SYNC_CHUNK_SIZE = 100;
 
