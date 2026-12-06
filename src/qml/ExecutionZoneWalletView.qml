@@ -98,10 +98,15 @@ Rectangle {
     QtObject {
         id: d
         readonly property bool isWalletOpen: backend && backend.isWalletOpen
-        // A new account is being made (a private one takes a while): its New account button
-        // says Creating… until the call returns.
+        // A new account is being made: its New account button says Creating… until the
+        // account shows in its list (a private one takes ~20 s after the call returns), the
+        // call fails, or two minutes pass.
         property bool creatingPublicAccount: false
         property bool creatingPrivateAccount: false
+        property int publicCountAtCreate: 0
+        property int privateCountAtCreate: 0
+        property int createTicks: 0
+        function countOf(model) { return model && model.rowCount ? model.rowCount() : 0 }
         // Until this is true the backend has not finished deciding whether there
         // is a wallet to open, so "not open" carries no information yet.
         readonly property bool isStartupResolved: backend !== null && backend.isStartupResolved
@@ -979,11 +984,13 @@ Rectangle {
                 onCreatePublicAccountRequested: {
                     if (!backend) { console.warn("backend is null"); return }
                     if (d.creatingPublicAccount) return
+                    d.publicCountAtCreate = d.countOf(root.publicAccountModel)
+                    d.createTicks = 0
                     d.creatingPublicAccount = true
                     // accountModel updates via NOTIFY when the backend's refreshAccounts()
                     // runs after creation.
                     logos.watch(backend.createAccountPublic(),
-                        function() { d.creatingPublicAccount = false },
+                        null,
                         function(error) {
                             d.creatingPublicAccount = false
                             console.warn("createAccountPublic failed:", error)
@@ -992,9 +999,11 @@ Rectangle {
                 onCreatePrivateAccountRequested: {
                     if (!backend) { console.warn("backend is null"); return }
                     if (d.creatingPrivateAccount) return
+                    d.privateCountAtCreate = d.countOf(root.privateAccountModel)
+                    d.createTicks = 0
                     d.creatingPrivateAccount = true
                     logos.watch(backend.createAccountPrivate(),
-                        function() { d.creatingPrivateAccount = false },
+                        null,
                         function(error) {
                             d.creatingPrivateAccount = false
                             console.warn("createAccountPrivate failed:", error)
@@ -1024,6 +1033,21 @@ Rectangle {
                     setLabelDialog.open()
                 }
             }
+        }
+    }
+
+    // Clears a New account's Creating… once the account is in its list (see d.creatingPublicAccount).
+    Timer {
+        interval: 1000
+        repeat: true
+        running: d.creatingPublicAccount || d.creatingPrivateAccount
+        onTriggered: {
+            d.createTicks += 1
+            const timedOut = d.createTicks >= 120
+            if (d.creatingPublicAccount && (timedOut || d.countOf(root.publicAccountModel) > d.publicCountAtCreate))
+                d.creatingPublicAccount = false
+            if (d.creatingPrivateAccount && (timedOut || d.countOf(root.privateAccountModel) > d.privateCountAtCreate))
+                d.creatingPrivateAccount = false
         }
     }
 }
