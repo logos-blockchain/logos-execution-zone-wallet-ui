@@ -6,42 +6,27 @@ import Logos.Theme
 import Logos.Controls
 
 import "../controls"
-import "../Base58.js" as Base58
+import "../Format.js" as Format
 
 // Deposit from the Logos Blockchain into a public account. The deposit itself is made in a
 // Logos Blockchain wallet; this shows the two values it needs, with Copy: the deposit code
 // (bridge metadata naming the account: base58 of 01 00 00 + its 32-byte key commitment) and the
-// channel this wallet's sequencer reads. A Blockchain app that asks for lez.choose_deposit_account gets
-// both without any copying.
+// channel this release ships for the testnet. A Blockchain app that asks for
+// lez.choose_deposit_account gets both without any copying.
 ColumnLayout {
     id: root
 
+    // --- Public API: data in ---
     property var publicAccountModel: null
-    readonly property var walletBackend: logos.module("lez_wallet_ui")
-
-    property string keyCommitment: ""
-    readonly property string channelId: root.walletBackend ? root.walletBackend.depositChannelId : ""
+    property string depositCode: ""         // for the selected account, "" while unknown
+    property string channelId: ""           // "" when this sequencer's channel isn't known
     property bool loading: false
-    readonly property string depositCode: keyCommitment.length === 64
-                                          ? Base58.encode("010000" + keyCommitment) : ""
+
+    // --- Public API: signals out ---
+    // The account to show the deposit code for; the parent looks it up.
+    signal depositAccountSelected(string accountId)
 
     spacing: Theme.spacing.large
-
-    function refresh() {
-        root.keyCommitment = ""
-        const accountId = accountCombo.currentValue || ""
-        if (!root.walletBackend || accountId.length === 0) return
-        root.loading = true
-        logos.watch(root.walletBackend.getPublicAccountKey(accountId),
-            function (key) {
-                root.loading = false
-                const k = (key || "").trim().toLowerCase()
-                root.keyCommitment = /^[0-9a-f]{64}$/.test(k) ? k : ""
-            },
-            function () { root.loading = false })
-    }
-
-    Component.onCompleted: refresh()
 
     LogosText {
         Layout.fillWidth: true
@@ -67,9 +52,12 @@ ColumnLayout {
             visible: count > 0
             // currentValue, not currentIndex: when accounts arrive after the panel, the index
             // changes before the value does, and an empty id makes the key lookup fail.
-            onCurrentValueChanged: root.refresh()
+            onCurrentValueChanged: root.depositAccountSelected(currentValue || "")
             onCountChanged: if (count > 0 && currentIndex < 0) currentIndex = 0
-            Component.onCompleted: if (count > 0 && currentIndex < 0) currentIndex = 0
+            Component.onCompleted: {
+                if (count > 0 && currentIndex < 0) currentIndex = 0
+                root.depositAccountSelected(currentValue || "")
+            }
         }
         LogosText {
             visible: accountCombo.count === 0
@@ -83,8 +71,8 @@ ColumnLayout {
 
     Repeater {
         model: [
-            { label: qsTr("Deposit code"), name: "depositInfoCode" },
-            { label: qsTr("Channel"), name: "depositInfoChannel" }
+            { label: qsTr("Deposit code"), name: "depositInfoCode", unknown: qsTr("Not available yet") },
+            { label: qsTr("Channel"), name: "depositInfoChannel", unknown: qsTr("Unknown for this sequencer") }
         ]
         delegate: ColumnLayout {
             id: field
@@ -95,29 +83,22 @@ ColumnLayout {
             spacing: Theme.spacing.small
             visible: accountCombo.count > 0
             LogosText {
-                text: modelData.label
+                text: field.modelData.label
                 font.pixelSize: Theme.typography.secondaryText
                 color: Theme.palette.textSecondary
             }
-            RowLayout {
+            // Shortened on screen, copied whole (Format.js says why).
+            LogosCopyableText {
+                objectName: field.modelData.name
                 Layout.fillWidth: true
-                spacing: Theme.spacing.small
-                LogosSelectableText {
-                    objectName: modelData.name
-                    Layout.fillWidth: true
-                    wrapMode: TextEdit.WrapAnywhere
-                    font.family: Theme.typography.mono
-                    font.pixelSize: Theme.typography.secondaryText
-                    color: field.value.length > 0 ? Theme.palette.text : Theme.palette.textTertiary
-                    text: field.value.length > 0 ? field.value
-                                                         : (root.loading ? qsTr("Loading…")
-                                                                         : (index === 1 ? qsTr("Unknown for this sequencer") : qsTr("Not available yet")))
-                }
-                LogosButton {
-                    text: qsTr("Copy")
-                    enabled: field.value.length > 0 && root.walletBackend !== null
-                    onClicked: root.walletBackend.copyToClipboard(field.value)
-                }
+                text: field.value.length > 0 ? Format.shortenMiddle(field.value, 10, 8)
+                                             : (root.loading && field.index === 0 ? qsTr("Loading…")
+                                                                                  : field.modelData.unknown)
+                copyText: field.value
+                showCopyButton: field.value.length > 0
+                textColor: field.value.length > 0 ? Theme.palette.text : Theme.palette.textTertiary
+                font.family: Theme.typography.mono
+                font.pixelSize: Theme.typography.secondaryText
             }
         }
     }

@@ -223,6 +223,53 @@ Rectangle {
         }
     }
 
+    // The one place the deposit code is worked out, for the Bridge tab and for answering
+    // lez.choose_deposit_account: the account's key commitment from the backend, checked to be
+    // 64 hex characters, then base58 of 01 00 00 + it (LEZ v0.4.1's DepositMetadata).
+    QtObject {
+        id: deposit
+
+        function lookup(accountIdHex, onCommitment, onError) {
+            if (!backend) { onError(qsTr("Wallet backend unavailable.")); return }
+            logos.watch(backend.getPublicAccountKey(accountIdHex),
+                function (key) {
+                    const commitment = (key || "").trim().toLowerCase()
+                    if (/^[0-9a-f]{64}$/.test(commitment))
+                        onCommitment(commitment)
+                    else
+                        onError(qsTr("Couldn't read this account's key. Is the account synced?"))
+                },
+                function (err) { onError(qsTr("Error: %1").arg(err)) })
+        }
+
+        function code(commitment) {
+            return Base58.encode("010000" + commitment)
+        }
+    }
+
+    // The Bridge tab's "From the Logos Blockchain" side: the deposit code for the account it shows.
+    QtObject {
+        id: depositInfo
+        objectName: "depositInfo"
+
+        property string accountId: ""
+        property string depositCode: ""
+        property bool loading: false
+
+        function select(accountIdHex) {
+            accountId = accountIdHex
+            depositCode = ""
+            loading = accountIdHex.length > 0
+            if (!loading) return
+            deposit.lookup(accountIdHex,
+                function (commitment) {
+                    depositInfo.loading = false
+                    depositInfo.depositCode = deposit.code(commitment)
+                },
+                function () { depositInfo.loading = false })
+        }
+    }
+
     // Another app asks where a deposit from the Logos Blockchain should land (lez.choose_deposit_account).
     // The user picks a public account here; the answer carries its deposit code (the bridge
     // metadata: base58 of 01 00 00 + the account's 32-byte key commitment) and, on the testnet,
@@ -289,22 +336,16 @@ Rectangle {
 
         function answer(accountIdHex) {
             const reqId = requestId                 // the request this pick was made for
-            if (!backend) { depositTargetDialog.fail(qsTr("Wallet backend unavailable.")); return }
-            logos.watch(backend.getPublicAccountKey(accountIdHex),
-                function (key) {
+            deposit.lookup(accountIdHex,
+                function (commitment) {
                     if (reqId !== requestId) return  // replaced or expired while the key was looked up
-                    const commitment = (key || "").trim().toLowerCase()
-                    if (!/^[0-9a-f]{64}$/.test(commitment)) {
-                        depositTargetDialog.fail(qsTr("Couldn't read this account's key. Is the account synced?"))
-                        return
-                    }
                     // The channel ships with the release (metadata.json's lez_testnet preset); for
                     // another sequencer it is unknown and left out rather than guessed.
                     const answer = {
                         account_id: Base58.encode(accountIdHex),
                         account_id_hex: accountIdHex,
                         key_commitment_hex: commitment,
-                        deposit_code: Base58.encode("010000" + commitment)
+                        deposit_code: deposit.code(commitment)
                     }
                     if (backend.depositChannelId.length > 0)
                         answer.channel_id = backend.depositChannelId
@@ -313,8 +354,8 @@ Rectangle {
                     finish(reqId, true, answer, "")
                     depositTargetDialog.finish()
                 },
-                function (err) {
-                    if (reqId === requestId) depositTargetDialog.fail(qsTr("Error: %1").arg(err))
+                function (message) {
+                    if (reqId === requestId) depositTargetDialog.fail(message)
                 })
         }
     }
@@ -533,6 +574,10 @@ Rectangle {
                 privateAccountModel: root.privateAccountModel
                 lastSyncedBlock: backend ? backend.lastSyncedBlock : 0
                 currentBlockHeight: backend ? backend.currentBlockHeight : 0
+                depositCode: depositInfo.depositCode
+                depositChannelId: backend ? backend.depositChannelId : ""
+                depositLoading: depositInfo.loading
+                onDepositAccountSelected: (accountId) => depositInfo.select(accountId)
 
                 onCreatePublicAccountRequested: {
                     if (!backend) { console.warn("backend is null"); return }

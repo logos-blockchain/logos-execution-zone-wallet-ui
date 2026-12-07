@@ -16,8 +16,13 @@ ColumnLayout {
     property var publicAccountModel: null
     property bool transferPending: false
 
+    property string depositCode: ""
+    property string depositChannelId: ""
+    property bool depositLoading: false
+
     // --- Public API: signals out ---
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
+    signal depositAccountSelected(string accountId)
 
     spacing: Theme.spacing.large
 
@@ -43,6 +48,10 @@ ColumnLayout {
 
         DepositInfoPanel {
             publicAccountModel: root.publicAccountModel
+            depositCode: root.depositCode
+            channelId: root.depositChannelId
+            loading: root.depositLoading
+            onDepositAccountSelected: (accountId) => root.depositAccountSelected(accountId)
         }
     }
 }

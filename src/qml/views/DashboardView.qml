@@ -16,6 +16,9 @@ Rectangle {
     property string transferTxHash: ""
     property bool transferResultIsError: false
     property bool transferPending: false
+    property string depositCode: ""
+    property string depositChannelId: ""
+    property bool depositLoading: false
     property alias previewFee: transferPanel.previewFee
     property int lastSyncedBlock: 0
     property int currentBlockHeight: 0
@@ -31,6 +34,7 @@ Rectangle {
     signal transferShieldedOwnedRequested(string fromAccountId, string toAccountId, string amount)
     signal transferDeshieldedRequested(string fromAccountId, string toAccountId, string amount)
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
+    signal depositAccountSelected(string accountId)
     signal labelRequested(string accountId, bool isPublic)
 
     color: Theme.palette.background
@@ -65,6 +69,9 @@ Rectangle {
             transferTxHash: root.transferTxHash
             transferResultIsError: root.transferResultIsError
             transferPending: root.transferPending
+            depositCode: root.depositCode
+            depositChannelId: root.depositChannelId
+            depositLoading: root.depositLoading
 
             onTransferPublicRequested: (fromId, toAddress, amount) => root.transferPublicRequested(fromId, toAddress, amount)
             onTransferPrivateRequested: (fromId, toKeysJsonOrAddress, amount) => root.transferPrivateRequested(fromId, toKeysJsonOrAddress, amount)
@@ -73,6 +80,7 @@ Rectangle {
             onTransferShieldedOwnedRequested: (fromId, toAccountId, amount) => root.transferShieldedOwnedRequested(fromId, toAccountId, amount)
             onTransferDeshieldedRequested: (fromId, toAccountId, amount) => root.transferDeshieldedRequested(fromId, toAccountId, amount)
             onBridgeWithdrawRequested: (fromId, bedrockAccountPkHex, amount) => root.bridgeWithdrawRequested(fromId, bedrockAccountPkHex, amount)
+            onDepositAccountSelected: (accountId) => root.depositAccountSelected(accountId)
         }
     }
 }
