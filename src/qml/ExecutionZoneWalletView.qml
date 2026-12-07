@@ -133,7 +133,7 @@ Rectangle {
     // A notice raised at startup (saved files gone, a wallet that can't be read) can come before
     // the view is connected: show what the backend holds once it is ready.
     onReadyChanged: {
-        depositTarget.show()
+        receiveDeposit.show()
         if (!ready) return
         d.updateStack(d.isWalletOpen)
         d.showNotice(LogosNotice.Error, root.backend.notice)
@@ -282,7 +282,7 @@ Rectangle {
     // the channel this release ships with, so the requester never builds either. A request that arrives before
     // the wallet is open waits until it is.
     QtObject {
-        id: depositTarget
+        id: receiveDeposit
 
         objectName: "receiveDepositRequests"
 
@@ -303,8 +303,8 @@ Rectangle {
             requestId = ""
             requester = ""
             deadline.stop()
-            if (depositTargetDialog.opened)
-                depositTargetDialog.finish()     // closes without declining
+            if (receiveDepositDialog.opened)
+                receiveDepositDialog.finish()     // closes without declining
         }
 
         // One request at a time: a newer one replaces the one waiting, which is told
@@ -318,18 +318,18 @@ Rectangle {
             requester = requesterName || ""
             receivedAt = Date.now()
             deadline.restart()
-            if (depositTargetDialog.opened)
-                depositTargetDialog.retarget(requester)
+            if (receiveDepositDialog.opened)
+                receiveDepositDialog.retarget(requester)
             else
                 show()
         }
 
         function show() {
             if (expired()) { drop(); return }
-            if (requestId.length === 0 || !root.ready || !d.isWalletOpen || depositTargetDialog.opened)
+            if (requestId.length === 0 || !root.ready || !d.isWalletOpen || receiveDepositDialog.opened)
                 return
-            depositTargetDialog.requesterName = requester
-            depositTargetDialog.open()
+            receiveDepositDialog.requesterName = requester
+            receiveDepositDialog.open()
         }
 
         // Answers reqId only if it is still the request on screen.
@@ -358,10 +358,10 @@ Rectangle {
                     if (backend.sequencerAddr.length > 0)
                         answer.sequencer = backend.sequencerAddr
                     finish(reqId, true, answer, "")
-                    depositTargetDialog.finish()
+                    receiveDepositDialog.finish()
                 },
                 function (message) {
-                    if (reqId === requestId) depositTargetDialog.fail(message)
+                    if (reqId === requestId) receiveDepositDialog.fail(message)
                 })
         }
     }
@@ -370,29 +370,29 @@ Rectangle {
     // to open or on screen. show() checks the time too, for a timer delayed by a suspend.
     Timer {
         id: deadline
-        interval: depositTarget.deadlineMs
-        onTriggered: if (depositTarget.expired()) depositTarget.drop()
+        interval: receiveDeposit.deadlineMs
+        onTriggered: if (receiveDeposit.expired()) receiveDeposit.drop()
     }
 
     Connections {
         target: logos
         function onIntentRequested(requestId, intent, params, requesterName) {
             if (intent === "lez.choose_deposit_account")
-                depositTarget.receive(requestId, requesterName)
+                receiveDeposit.receive(requestId, requesterName)
         }
     }
 
     // A request waiting for the wallet to open is shown once it is.
     Connections {
         target: d
-        function onIsWalletOpenChanged() { depositTarget.show() }
+        function onIsWalletOpenChanged() { receiveDeposit.show() }
     }
 
-    DepositTargetDialog {
-        id: depositTargetDialog
+    ReceiveDepositDialog {
+        id: receiveDepositDialog
         publicAccountModel: root.publicAccountModel
-        onAccountChosen: (accountIdHex) => depositTarget.answer(accountIdHex)
-        onDeclined: depositTarget.finish(depositTarget.requestId, false, undefined, "cancelled")
+        onAccountChosen: (accountIdHex) => receiveDeposit.answer(accountIdHex)
+        onDeclined: receiveDeposit.finish(receiveDeposit.requestId, false, undefined, "cancelled")
     }
 
     FeeConfirmDialog {

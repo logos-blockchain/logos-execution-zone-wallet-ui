@@ -64,7 +64,7 @@ LogosDialog {
     onClosed: if (!root.answered) root.declined()
 
     contentItem: ColumnLayout {
-        objectName: "depositTargetDialog"
+        objectName: "receiveDepositDialog"
         spacing: Theme.spacing.large
 
         LogosText {
@@ -86,7 +86,7 @@ LogosDialog {
 
         AccountComboBox {
             id: accountCombo
-            objectName: "depositTargetAccount"
+            objectName: "receiveDepositAccount"
             Layout.fillWidth: true
             model: root.publicAccountModel
             visible: root.accountCount > 0
@@ -125,13 +125,13 @@ LogosDialog {
             spacing: Theme.spacing.medium
             Item { Layout.fillWidth: true }
             LogosButton {
-                objectName: "depositTargetCancel"
+                objectName: "receiveDepositCancel"
                 text: qsTr("Cancel")
                 enabled: !root.busy
                 onClicked: root.close()
             }
             LogosButton {
-                objectName: "depositTargetConfirm"
+                objectName: "receiveDepositConfirm"
                 text: root.busy ? qsTr("Preparing…") : qsTr("Use this account")
                 enabled: !root.busy && root.accountCount > 0 && (accountCombo.currentValue || "").length > 0
                 onClicked: {
