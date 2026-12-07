@@ -348,6 +348,8 @@ Item {
 
     // Max: everything but what the fee holds, priced for this recipient and fee choice.
     function fillMax() {
+        // A refresh this call overtakes never reaches its finish(): clear its flag here.
+        d.refreshing = false
         var balance = d.balanceLepta
         var req = d.currentRequest("0.000000001")
         if (!req) {
@@ -555,7 +557,10 @@ Item {
                 LogosButton {
                     objectName: "lezSendMax"
                     visible: !!root.estimateFee
-                    enabled: !root.transferPending && !d.estimating
+                    // Waits out a background refresh too: Max and the refresh share the
+                    // estimator's generation counter, so Max mid-refresh would drop the
+                    // refresh's answer and leave `refreshing` stuck.
+                    enabled: !root.transferPending && !d.estimating && !d.refreshing
                     text: qsTr("Max")
                     onClicked: root.fillMax()
                 }
