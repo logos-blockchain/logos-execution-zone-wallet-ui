@@ -737,42 +737,67 @@ void ExplorerService::setLezBusy(bool busy) {
 }
 
 void ExplorerService::pollTip() {
+    if (m_pollInFlight)
+        return; // the previous poll is still waiting for its answer
+    if (!m_indexerUrl.isEmpty()) {
+        // The network's indexer: ask without waiting, so the poll timer, the wallet and
+        // the pages keep running, and only one poll is ever in flight.
+        m_pollInFlight = true;
+        const QString url = m_indexerUrl;
+        indexerCallAsync(QStringLiteral("getLastFinalizedBlockId"), QJsonArray{},
+                         [this, url](bool ok, const QJsonValue& v) {
+            // The source changed meanwhile: setIndexerUrl already freed the slot, and a newer
+            // poll may hold it now, so leave the flag alone.
+            if (url != m_indexerUrl) return;
+            const QString json = (ok && !v.isNull())
+                ? QString::number(static_cast<qulonglong>(v.toDouble())) : QString();
+            const quint64 tip = applyBlockIdStatus(json);
+            // An indexer says how it's doing (CaughtUp, Syncing, Stalled...): show that,
+            // not the "syncing" a bare block id reads as.
+            indexerCallAsync(QStringLiteral("getStatus"), QJsonArray{},
+                             [this, url, tip](bool sok, const QJsonValue& sv) {
+                if (url != m_indexerUrl) return;
+                if (sok) {
+                    const QJsonObject st = sv.toObject();
+                    QVariantMap status;
+                    const QString state = st.value(QStringLiteral("state")).toString();
+                    status.insert(QStringLiteral("state"), state.isEmpty() ? QStringLiteral("Syncing") : state);
+                    status.insert(QStringLiteral("blockId"),
+                                  static_cast<qulonglong>(st.value(QStringLiteral("indexed_block_id")).toDouble()));
+                    const QString err = st.value(QStringLiteral("last_error")).toString();
+                    const QString stall = st.value(QStringLiteral("stall_reason")).toString();
+                    status.insert(QStringLiteral("error"), !err.isEmpty() ? err : stall);
+                    setSyncStatus(status);
+                    setConnectionStatus(state == QLatin1String("Stalled") || !err.isEmpty()
+                                        ? QStringLiteral("Error") : QStringLiteral("Connected"));
+                }
+                advanceFeed(tip);
+                m_pollInFlight = false;
+            });
+        });
+        return;
+    }
+
+    m_pollInFlight = true;
     quint64 tip = 0;
     QString statusJson;
     const bool lezBusy = m_lezBusy || QDateTime::currentMSecsSinceEpoch() < m_lezBusyUntilMs;
-    if (m_indexerUrl.isEmpty()) {
+    {
         // lez_core 0.8 getStatus says whether the in-app sequencer runs (Starting,
         // Syncing, Online) even before it has a finalized block. State queries fail
         // until the executor is online, so only then ask for the tip the feed pages from.
         statusJson = m_modules->lez_core.getStatus();
         // lez_core is proving: no answer is not "stopped". Keep the status, height and
         // blocks shown until it answers again.
-        if (statusJson.isEmpty() && lezBusy)
+        if (statusJson.isEmpty() && lezBusy) {
+            m_pollInFlight = false;
             return;
+        }
         const bool online = applySyncStatus(statusJson);
         tip = online ? m_modules->lez_core.getLastFinalizedBlockId().trimmed().toULongLong() : 0;
         if (++m_pollsSinceProbe >= kNodeProbePolls) {
             m_pollsSinceProbe = 0;
             probeNode();
-        }
-    } else {
-        tip = applyBlockIdStatus(srcGetLastFinalizedBlockId());
-        // An indexer says how it's doing (CaughtUp, Syncing, Stalled...): show that, not the
-        // "syncing" a bare block id reads as.
-        bool ok = false;
-        const QJsonObject st = indexerCall(QStringLiteral("getStatus"), QJsonArray{}, &ok).toObject();
-        if (ok) {
-            QVariantMap status;
-            const QString state = st.value(QStringLiteral("state")).toString();
-            status.insert(QStringLiteral("state"), state.isEmpty() ? QStringLiteral("Syncing") : state);
-            status.insert(QStringLiteral("blockId"),
-                          static_cast<qulonglong>(st.value(QStringLiteral("indexed_block_id")).toDouble()));
-            const QString err = st.value(QStringLiteral("last_error")).toString();
-            const QString stall = st.value(QStringLiteral("stall_reason")).toString();
-            status.insert(QStringLiteral("error"), !err.isEmpty() ? err : stall);
-            setSyncStatus(status);
-            setConnectionStatus(state == QLatin1String("Stalled") || !err.isEmpty()
-                                ? QStringLiteral("Error") : QStringLiteral("Connected"));
         }
     }
 
@@ -798,6 +823,11 @@ void ExplorerService::pollTip() {
             m_pollsSinceFailedStart = 0;
         }
     }
+    advanceFeed(tip);
+    m_pollInFlight = false;
+}
+
+void ExplorerService::advanceFeed(quint64 tip) {
     // Publish the tip on every poll, including 0. The sequencer namespaces its
     // store per channel, so pointing it at a different channel reports "nothing
     // indexed" — keeping the previous channel's height published would leave the
@@ -848,6 +878,9 @@ void ExplorerService::pollTip() {
 
     // Contiguous growth: fetch the new heads and prepend (newest first).
     for (quint64 id = m_lastPolledTip + 1; id <= tip; ++id) {
+        // Never the same block twice: a block already in the feed stays where it is.
+        if (m_newestLoadedId != 0 && id <= m_newestLoadedId)
+            continue;
         const QVariantMap block = fetchBlock(id);
         if (!block.isEmpty()) {
             m_recentBlocks.prepend(block);
@@ -1220,6 +1253,7 @@ void ExplorerService::setIndexerUrl(const QString& url) {
         return;
     const bool wasIndexer = !m_indexerUrl.isEmpty();
     m_indexerUrl = trimmed;
+    m_pollInFlight = false; // an answer for the old source is ignored when it arrives
     if (!m_indexerUrl.isEmpty()) {
         // No local sequencer to wait for: stop the auto-start retries and read now.
         m_autoStartRetriesLeft = 0;
@@ -1242,10 +1276,7 @@ void ExplorerService::setIndexerUrl(const QString& url) {
     emit stateChanged();
 }
 
-QJsonValue ExplorerService::indexerCall(const QString& method, const QJsonArray& params, bool* ok) {
-    if (ok) *ok = false;
-    if (m_indexerUrl.isEmpty())
-        return {};
+QNetworkReply* ExplorerService::postIndexer(const QString& method, const QJsonArray& params) {
     if (!m_net)
         m_net = new QNetworkAccessManager(this);
     QNetworkRequest req{QUrl(m_indexerUrl)};
@@ -1256,19 +1287,53 @@ QJsonValue ExplorerService::indexerCall(const QString& method, const QJsonArray&
     body.insert(QStringLiteral("id"), 1);
     body.insert(QStringLiteral("method"), method);
     body.insert(QStringLiteral("params"), params);
-    QNetworkReply* reply = m_net->post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
-    // Synchronous, like the lez_core calls it stands in for; bounded by the timeout.
-    QEventLoop loop;
-    connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    loop.exec();
-    reply->deleteLater();
+    return m_net->post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
+}
+
+namespace {
+QJsonValue indexerResult(QNetworkReply* reply, bool* ok) {
+    *ok = false;
     if (reply->error() != QNetworkReply::NoError)
         return {};
     const QJsonObject resp = QJsonDocument::fromJson(reply->readAll()).object();
     if (resp.contains(QStringLiteral("error")))
         return {};
-    if (ok) *ok = true;
+    *ok = true;
     return resp.value(QStringLiteral("result"));
+}
+} // namespace
+
+void ExplorerService::indexerCallAsync(const QString& method, const QJsonArray& params,
+                                       std::function<void(bool, QJsonValue)> done) {
+    if (m_indexerUrl.isEmpty()) {
+        done(false, {});
+        return;
+    }
+    QNetworkReply* reply = postIndexer(method, params);
+    connect(reply, &QNetworkReply::finished, this, [reply, done = std::move(done)]() {
+        reply->deleteLater();
+        bool ok = false;
+        const QJsonValue v = indexerResult(reply, &ok);
+        done(ok, v);
+    });
+}
+
+QJsonValue ExplorerService::indexerCall(const QString& method, const QJsonArray& params, bool* ok) {
+    if (ok) *ok = false;
+    if (m_indexerUrl.isEmpty())
+        return {};
+    QNetworkReply* reply = postIndexer(method, params);
+    // Synchronous for the page reads, which return their answer to QML directly; bounded by
+    // the timeout. The tip poll uses indexerCallAsync and holds m_pollInFlight, so a poll
+    // never starts inside this wait (and never stacks on an indexer that doesn't answer).
+    QEventLoop loop;
+    connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    loop.exec();
+    reply->deleteLater();
+    bool good = false;
+    const QJsonValue v = indexerResult(reply, &good);
+    if (ok) *ok = good;
+    return v;
 }
 
 QString ExplorerService::srcGetBlocks(const QString& before, int limit) {
@@ -1348,12 +1413,3 @@ QString ExplorerService::srcGetTransactionsByAccount(const QString& accountId, i
     return toJson(out);
 }
 
-QString ExplorerService::srcGetLastFinalizedBlockId() {
-    if (m_indexerUrl.isEmpty())
-        return m_modules->lez_core.getLastFinalizedBlockId();
-    bool ok = false;
-    const QJsonValue v = indexerCall(QStringLiteral("getLastFinalizedBlockId"), QJsonArray{}, &ok);
-    if (!ok || v.isNull())
-        return {};
-    return QString::number(static_cast<qulonglong>(v.toDouble()));
-}

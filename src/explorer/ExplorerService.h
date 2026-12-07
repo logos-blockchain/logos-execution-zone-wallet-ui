@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <functional>
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
@@ -76,6 +77,8 @@ private:
     void setDefaultConfig(const QString& v) { m_defaultConfig = v; emit stateChanged(); }
 
     void pollTip();
+    // The tail of a poll: given the tip, grow, rebuild or clear the block feed.
+    void advanceFeed(quint64 tip);
     bool applySyncStatus(const QString& json);
     quint64 applyBlockIdStatus(const QString& json);
     void publishSyncStatus(const SyncStatus& parsed);
@@ -97,13 +100,17 @@ private:
 
     // The indexer call, and the reads in lez_core's JSON shape from either source.
     QJsonValue indexerCall(const QString& method, const QJsonArray& params, bool* ok);
+    // The same call without waiting: `done(ok, result)` runs when the reply arrives. The
+    // tip poll uses this, so no nested event loop runs while a poll is in flight.
+    class QNetworkReply* postIndexer(const QString& method, const QJsonArray& params);
+    void indexerCallAsync(const QString& method, const QJsonArray& params,
+                          std::function<void(bool, QJsonValue)> done);
     QString srcGetBlocks(const QString& before, int limit);
     QString srcGetBlockById(const QString& id);
     QString srcGetBlockByHash(const QString& hash);
     QString srcGetTransaction(const QString& hash);
     QString srcGetAccount(const QString& accountId);
     QString srcGetTransactionsByAccount(const QString& accountId, int offset, int limit);
-    QString srcGetLastFinalizedBlockId();
 
     LogosModules* m_modules = nullptr;
 
@@ -130,6 +137,9 @@ private:
     quint64 m_lastPolledTip = 0;
     bool m_polledOnce = false;
     QTimer* m_pollTimer = nullptr;
+    // One poll at a time: an indexer that doesn't answer takes the full timeout, and a
+    // second poll started meanwhile would fetch and prepend the same blocks again.
+    bool m_pollInFlight = false;
     bool m_loggerInitialised = false;
     QString m_indexerUrl;
     class QNetworkAccessManager* m_net = nullptr;
