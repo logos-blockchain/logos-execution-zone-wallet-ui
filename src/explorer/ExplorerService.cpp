@@ -1218,13 +1218,25 @@ void ExplorerService::setIndexerUrl(const QString& url) {
     const QString trimmed = url.trimmed();
     if (trimmed == m_indexerUrl)
         return;
+    const bool wasIndexer = !m_indexerUrl.isEmpty();
     m_indexerUrl = trimmed;
     if (!m_indexerUrl.isEmpty()) {
         // No local sequencer to wait for: stop the auto-start retries and read now.
         m_autoStartRetriesLeft = 0;
         m_lastStartError.clear();
+        // start() may already have started the read-only follower (it runs before the
+        // wallet says which network it is on). Nothing reads it while an indexer is set:
+        // the wallet talks to the network's sequencer over HTTP, and the deposit channel
+        // ships with the app. So stop it rather than let it sync for nobody.
+        if (!wasIndexer)
+            m_modules->lez_core.stop_sequencer();
         resetPollBaseline();
         refreshBlocks();
+    } else if (wasIndexer) {
+        // Back to no indexer: the follower is the only source again, so start it.
+        resetPollBaseline();
+        m_autoStartRetriesLeft = kAutoStartRetries;
+        startSequencerFromFile();
     }
     pollTip();
     emit stateChanged();
