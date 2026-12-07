@@ -77,6 +77,7 @@ Rectangle {
             }
 
             BridgePanel {
+                id: bridgePanel
                 publicAccountModel: root.publicAccountModel
                 transferPending: root.transferPending
                 depositCode: root.depositCode
@@ -93,6 +94,8 @@ Rectangle {
             objectName: "previewFeeSwitch"
             text: qsTr("Review the fee before sending")
             checked: true
+            // Not on the Bridge's L1 → LEZ side: nothing is sent from there.
+            visible: mainSectionBar.currentIndex === 0 || bridgePanel.sendsFromHere
         }
 
         // Proof pending indicator
