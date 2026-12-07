@@ -32,6 +32,14 @@ LogosDialog {
         root.close()
     }
 
+    // A newer request took this dialog's place while it was open: it answers that one now.
+    // Whatever was in progress for the older request is dropped by the parent.
+    function retarget(name) {
+        root.requesterName = name
+        root.busy = false
+        root.errorText = ""
+    }
+
     function fail(message) {
         root.busy = false
         root.errorText = message

@@ -231,15 +231,24 @@ Rectangle {
     QtObject {
         id: depositTarget
 
+        objectName: "receiveDepositRequests"
+
         property string requestId: ""
         property string requester: ""
 
+        // One request at a time: a newer one replaces the one waiting, which is told
+        // "cancelled". If the dialog is up it now answers the newer request, so it names that
+        // app; a key lookup still running for the older one is dropped when it returns
+        // (answer() keeps the id it was made for).
         function receive(reqId, requesterName) {
-            if (requestId.length > 0)               // one at a time: a newer request replaces it
+            if (requestId.length > 0)
                 logos.respond(requestId, false, undefined, "cancelled")
             requestId = reqId
             requester = requesterName || ""
-            show()
+            if (depositTargetDialog.opened)
+                depositTargetDialog.retarget(requester)
+            else
+                show()
         }
 
         function show() {
@@ -249,16 +258,19 @@ Rectangle {
             depositTargetDialog.open()
         }
 
-        function finish(ok, data, error) {
-            if (requestId.length === 0) return
-            logos.respond(requestId, ok, data, error)
+        // Answers reqId only if it is still the request on screen.
+        function finish(reqId, ok, data, error) {
+            if (reqId.length === 0 || reqId !== requestId) return
+            logos.respond(reqId, ok, data, error)
             requestId = ""
         }
 
         function answer(accountIdHex) {
+            const reqId = requestId                 // the request this pick was made for
             if (!backend) { depositTargetDialog.fail(qsTr("Wallet backend unavailable.")); return }
             logos.watch(backend.getPublicAccountKey(accountIdHex),
                 function (key) {
+                    if (reqId !== requestId) return  // replaced while the key was looked up
                     const commitment = (key || "").trim().toLowerCase()
                     if (!/^[0-9a-f]{64}$/.test(commitment)) {
                         depositTargetDialog.fail(qsTr("Couldn't read this account's key. Is the account synced?"))
@@ -276,10 +288,12 @@ Rectangle {
                         answer.channel_id = backend.depositChannelId
                     if (backend.sequencerAddr.length > 0)
                         answer.sequencer = backend.sequencerAddr
-                    finish(true, answer, "")
+                    finish(reqId, true, answer, "")
                     depositTargetDialog.finish()
                 },
-                function (err) { depositTargetDialog.fail(qsTr("Error: %1").arg(err)) })
+                function (err) {
+                    if (reqId === requestId) depositTargetDialog.fail(qsTr("Error: %1").arg(err))
+                })
         }
     }
 
@@ -301,7 +315,7 @@ Rectangle {
         id: depositTargetDialog
         publicAccountModel: root.publicAccountModel
         onAccountChosen: (accountIdHex) => depositTarget.answer(accountIdHex)
-        onDeclined: depositTarget.finish(false, undefined, "cancelled")
+        onDeclined: depositTarget.finish(depositTarget.requestId, false, undefined, "cancelled")
     }
 
     FeeConfirmDialog {
