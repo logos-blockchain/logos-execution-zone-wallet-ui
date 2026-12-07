@@ -76,16 +76,44 @@ Item {
                 color: Theme.palette.textMuted
                 font.pixelSize: Theme.typography.secondaryText
             }
-            // The Explorer can't tell a transaction no block has included yet from one that
-            // doesn't exist, so it says both; it keeps asking (see the Timer above).
+            // Still asking (see the Timer above): say so, so nobody reloads by hand.
+            RowLayout {
+                objectName: "explorerTxWaiting"
+                Layout.fillWidth: true
+                visible: d.waitingForBlock
+                spacing: Theme.spacing.small
+                LogosSpinner {
+                    Layout.preferredWidth: 20
+                    Layout.preferredHeight: 20
+                    running: d.waitingForBlock
+                }
+                LogosText {
+                    Layout.fillWidth: true
+                    text: qsTr("Waiting for a block to include it… (checking every 5 s)")
+                    wrapMode: Text.WordWrap
+                    color: Theme.palette.textMuted
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+            }
+            // Three minutes without it. The Explorer can't tell a transaction no block has
+            // included yet from one that doesn't exist, so it says both, and offers a retry.
             LogosText {
                 objectName: "explorerTxNotFound"
                 Layout.fillWidth: true
-                visible: page.loaded && !d.found
-                text: qsTr("Not in a block yet, or doesn't exist. Try again in a couple of minutes.")
+                visible: page.loaded && !d.found && !d.waitingForBlock
+                text: qsTr("Not in a block yet, or doesn't exist.")
                 wrapMode: Text.WordWrap
                 color: Theme.palette.textMuted
                 font.pixelSize: Theme.typography.secondaryText
+            }
+            LogosButton {
+                objectName: "explorerTxRetry"
+                visible: page.loaded && !d.found && !d.waitingForBlock
+                text: qsTr("Check again")
+                onClicked: {
+                    d.tries = 0
+                    page.retryRequested()
+                }
             }
 
             LogosGroupBox {
