@@ -58,13 +58,17 @@ LogosDialog {
     // the previous review's report and overrides stayed.
     // The Send form's fee choice (Low / Market / Fast) in the fields, so the review simulates
     // and sends exactly that unless the person changes it.
+    // Tips are off until the sequencer orders by them (logos-blockchain/logos-execution-zone#880):
+    // no tip row or field, and no tip sent. Set to true when #880 ships.
+    readonly property bool tipsCounted: false
+
     function prefill(feeParamsJson) {
         var p = {}
         try { p = feeParamsJson ? JSON.parse(feeParamsJson) : {} } catch (e) { p = {} }
         var dp = Qt.locale().decimalPoint
         if (p.gas_limit) gasLimitField.text = String(p.gas_limit)
         if (p.max_fee) maxFeeField.text = Units.canonical(String(p.max_fee)).replace(".", dp)
-        if (p.tip) tipField.text = Units.canonical(String(p.tip)).replace(".", dp)
+        if (root.tipsCounted && p.tip) tipField.text = Units.canonical(String(p.tip)).replace(".", dp)
         if (p.headroom_blocks) headroomField.text = String(p.headroom_blocks)
     }
 
@@ -87,7 +91,7 @@ LogosDialog {
         var maxFee = Units.toLepta(Units.normalizeInput(maxFeeField.text))
         if (root.isPublicFee && maxFee.length > 0)
             params.max_fee = maxFee
-        var tip = Units.toLepta(Units.normalizeInput(tipField.text))
+        var tip = root.tipsCounted ? Units.toLepta(Units.normalizeInput(tipField.text)) : ""
         if (tip.length > 0)
             params.tip = tip
         if (headroomField.text.length > 0)
@@ -228,6 +232,7 @@ LogosDialog {
                 value: Units.format(root.minMaxFee)
             }
             ReportRow {
+                visible: root.tipsCounted
                 label: qsTr("Tip to the block producer")
                 value: root.fee ? Units.format(root.fee.tip) : ""
             }
@@ -273,10 +278,11 @@ LogosDialog {
                 validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
             }
 
-            FieldLabel { text: qsTr("Tip to the block producer (%1)").arg(Units.SYMBOL) }
+            FieldLabel { visible: root.tipsCounted; text: qsTr("Tip to the block producer (%1)").arg(Units.SYMBOL) }
             LogosTextField {
                 id: tipField
                 objectName: "feeTipField"
+                visible: root.tipsCounted
                 Layout.fillWidth: true
                 validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
             }

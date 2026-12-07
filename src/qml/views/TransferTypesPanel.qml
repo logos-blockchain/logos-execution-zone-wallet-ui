@@ -104,10 +104,16 @@ Item {
 
         // --- The fee, estimated as the form is filled in ---
         // Low / Market / Fast, as the Ethereum wallet names them. Market is the wallet's
-        // defaults (no tip, fee rises covered for 5 blocks); Low covers 2 blocks, so less is
-        // held; Fast tips the block producer about the Market fee again and covers 10 blocks.
+        // defaults (fee rises covered for 5 blocks); Low covers 2 blocks, so less is held;
+        // Fast covers 10 blocks, so more is held.
+        //
+        // Tips are off until the sequencer orders by them
+        // (logos-blockchain/logos-execution-zone#880): today a tip buys nothing, so Fast
+        // doesn't add one and the Advanced tip field is hidden. When #880 ships, set
+        // tipsCounted to true: Fast then tips about the Market fee again.
+        readonly property bool tipsCounted: false
         property string tier: "market"
-        property string marketFee: ""     // lepta: what Fast tips
+        property string marketFee: ""     // lepta: what Fast tips (only with tipsCounted)
         property var estimate: null       // the dry run for the form as it is now
         property bool estimating: false
         property bool refreshing: false   // a background update; the shown fee stays
@@ -172,7 +178,7 @@ Item {
             if (tier === "low") return JSON.stringify({ headroom_blocks: "2" })
             if (tier === "fast") {
                 var p = { headroom_blocks: "10" }
-                if (marketFee.length > 0) p.tip = marketFee
+                if (tipsCounted && marketFee.length > 0) p.tip = marketFee
                 return JSON.stringify(p)
             }
             return ""
@@ -186,7 +192,7 @@ Item {
                 p.gas_limit = advGasLimitField.text.trim()
             if (isPublicTab && advMaxFee.length > 0)
                 p.max_fee = advMaxFee
-            var tip = Units.toLepta(Units.normalizeInput(advTipField.text.trim()))
+            var tip = tipsCounted ? Units.toLepta(Units.normalizeInput(advTipField.text.trim())) : ""
             if (tip.length > 0)
                 p.tip = tip
             if (advHeadroomField.text.trim().length > 0)
@@ -305,7 +311,7 @@ Item {
             d.estimateCode = res.ok ? 0 : (res.code || -1)
             d.estimateDetail = res.ok ? "" : String(res.detail || "")
         }
-        if (d.tier === "fast") {
+        if (d.tier === "fast" && d.tipsCounted) {
             // Fast tips about the Market fee: price Market first.
             root.estimateFee(req.slot, req.args, "", function (m) {
                 if (m.ok && m.report && m.report.dry_run)
@@ -672,7 +678,7 @@ Item {
                     wrapMode: Text.WordWrap
                     text: d.tier === "low"
                           ? qsTr("Low holds less, but the send fails if fees climb fast before it's in a block.")
-                          : qsTr("Fast tips the block producer about the fee again, to go first when blocks are full.")
+                          : qsTr("Fast holds more for the fee, so the send still goes through if fees climb for 10 blocks.")
                     color: Theme.palette.textTertiary
                     font.pixelSize: Theme.typography.secondaryText
                 }
@@ -737,6 +743,7 @@ Item {
                     }
 
                     LogosText {
+                        visible: d.tipsCounted
                         text: qsTr("Tip to the block producer (%1)").arg(Units.SYMBOL)
                         color: Theme.palette.textSecondary
                         font.pixelSize: Theme.typography.secondaryText
@@ -744,6 +751,7 @@ Item {
                     LogosTextField {
                         id: advTipField
                         objectName: "lezFeeTip"
+                        visible: d.tipsCounted
                         Layout.fillWidth: true
                         placeholderText: d.fee && d.fee.tip !== undefined ? Units.formatPlain(String(d.fee.tip)) : ""
                         validator: RegularExpressionValidator { regularExpression: Units.inputRegExp() }
