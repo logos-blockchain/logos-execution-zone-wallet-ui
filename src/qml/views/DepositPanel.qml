@@ -109,6 +109,10 @@ ColumnLayout {
                     model: root.publicAccountModel
                     onCurrentValueChanged: if (d.accountHex.length > 0)
                         root.accountInfoWanted(d.accountHex)
+                    // Made on first use, so the accounts can already be there: ask for the
+                    // one shown, since no change signal follows.
+                    Component.onCompleted: if (d.accountHex.length > 0)
+                        root.accountInfoWanted(d.accountHex)
                 }
                 Hint {
                     text: qsTr("Bridged tokens arrive public. To make them private, shield them " + "afterwards on Send.")
@@ -130,6 +134,12 @@ ColumnLayout {
                     visible: root.bridgeNote.length > 0
                     color: root.bridgeNoteIsError ? Theme.palette.warning : Theme.palette.textSecondary
                     text: root.bridgeNote
+                }
+                Hint {
+                    objectName: "lezBridgeChannelUnknown"
+                    visible: root.channelId.length === 0
+                    color: Theme.palette.warning
+                    text: qsTr("This release knows the deposit channel for the testnet only, so it can't bridge into %1.").arg(root.networkName.length ? root.networkName : qsTr("this network"))
                 }
                 Hint {
                     visible: !d.onTestnet

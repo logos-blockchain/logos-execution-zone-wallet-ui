@@ -28,10 +28,6 @@ ColumnLayout {
     // Which direction is open, so a result shows only under the one that sent it.
     readonly property string formKey: "bridge:" + directionBar.currentIndex
 
-    property string depositCode: ""
-    property string depositChannelId: ""
-    property bool depositLoading: false
-
     // --- Public API: signals out ---
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
     signal accountInfoWanted(string accountIdHex)
@@ -76,17 +72,28 @@ ColumnLayout {
         onBridgeWithdrawRequested: (fromId, pk, amount) => root.bridgeWithdrawRequested(fromId, pk, amount)
     }
 
-    DepositPanel {
-        objectName: "lezBridgeDeposit"
+    // Made the first time L1 → LEZ is opened, not when the dashboard loads: it asks for the
+    // picked account's key as soon as it exists.
+    Loader {
+        id: depositLoader
         Layout.fillWidth: true
         visible: directionBar.currentIndex === 1
-        publicAccountModel: root.publicAccountModel
-        channelId: root.channelId
-        networkName: root.networkName
-        accountInfo: root.accountInfo
-        bridgeNote: root.bridgeInNote
-        bridgeNoteIsError: root.bridgeInNoteIsError
-        onAccountInfoWanted: (accountIdHex) => root.accountInfoWanted(accountIdHex)
-        onBridgeInRequested: (accountIdHex) => root.bridgeInRequested(accountIdHex)
+        active: false
+        sourceComponent: DepositPanel {
+            objectName: "lezBridgeDeposit"
+            publicAccountModel: root.publicAccountModel
+            channelId: root.channelId
+            networkName: root.networkName
+            accountInfo: root.accountInfo
+            bridgeNote: root.bridgeInNote
+            bridgeNoteIsError: root.bridgeInNoteIsError
+            onAccountInfoWanted: (accountIdHex) => root.accountInfoWanted(accountIdHex)
+            onBridgeInRequested: (accountIdHex) => root.bridgeInRequested(accountIdHex)
+        }
+    }
+
+    Connections {
+        target: directionBar
+        function onCurrentIndexChanged() { if (directionBar.currentIndex === 1) depositLoader.active = true }
     }
 }

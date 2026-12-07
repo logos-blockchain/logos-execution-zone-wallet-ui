@@ -311,13 +311,13 @@ Rectangle {
             const known = accountInfoStore.entries[id]
             if (!known) accountInfoStore.put(id, {})
             if (!known || known.commitment.length === 0) {
-                logos.watch(root.backend.getPublicAccountKey(id),
-                    function (key) {
-                        const commitment = String(key || "").trim().toLowerCase()
-                        if (/^[0-9a-f]{64}$/.test(commitment))
-                            accountInfoStore.put(id, { commitment: commitment, initialKey: "00" + commitment })
+                // Kept per account id, so a reply that arrives after the picker moved on lands
+                // on its own account and never shows under another.
+                deposit.lookup(id,
+                    function (commitment) {
+                        accountInfoStore.put(id, { commitment: commitment, initialKey: "00" + commitment })
                     },
-                    function (err) { console.warn("getPublicAccountKey failed:", err) })
+                    function (message) { console.warn("deposit key lookup failed:", message) })
             }
             if (!known || known.onChain !== "yes") accountInfoStore.checkOnChain(id)
         }
@@ -344,18 +344,23 @@ Rectangle {
 
     // The deposit code and where it goes, for a public account: the answer to
     // lez.choose_deposit_account and the request blockchain.bridge carries, one shape both ways.
-    // null when the commitment or the channel isn't known yet.
+    // null until the account's key commitment is known. The channel ships with the release
+    // (metadata.json's lez_testnet preset); on another sequencer it is unknown and left out
+    // rather than guessed.
     function depositTargetOf(accountIdHex, commitment) {
-        const channel = root.backend ? (root.backend.channelId || "") : ""
-        if (!/^[0-9a-f]{64}$/.test(commitment) || channel.length === 0) return null
-        return {
+        if (!/^[0-9a-f]{64}$/.test(commitment)) return null
+        const target = {
             account_id: Base58.encode(accountIdHex),
             account_id_hex: accountIdHex,
             key_commitment_hex: commitment,
-            deposit_code: Base58.encode("010000" + commitment),
-            channel_id: channel,
-            sequencer: root.backend.sequencerAddr
+            deposit_code: deposit.code(commitment)
         }
+        const channel = root.backend ? root.backend.depositChannelId : ""
+        if (channel.length > 0)
+            target.channel_id = channel
+        if (root.backend && root.backend.sequencerAddr.length > 0)
+            target.sequencer = root.backend.sequencerAddr
+        return target
     }
 
     // L1 → LEZ from the Bridge tab: opens the Blockchain app's Bridge with this account as the
@@ -396,65 +401,28 @@ Rectangle {
         }
     }
 
-    // Another app asks where a deposit from the Logos Blockchain should land (lez.choose_deposit_account).
-    // The user picks a public account here; the answer carries its deposit code (the bridge
-    // metadata: base58 of 01 00 00 + the account's 32-byte key commitment) and the channel this
-    // wallet's sequencer reads, so the requester never builds either. A request that arrives before
-    // the wallet is open waits until it is.
+    // The one place a public account's deposit key is read and the deposit code built, for the
+    // Bridge tab (accountInfoStore) and for answering lez.choose_deposit_account: the key
+    // commitment from the backend, checked to be 64 hex characters, and base58 of
+    // 01 00 00 + it (LEZ's DepositMetadata).
     QtObject {
         id: deposit
 
         function lookup(accountIdHex, onCommitment, onError) {
-            if (!backend) { onError(qsTr("Wallet backend unavailable.")); return }
-            logos.watch(backend.getPublicAccountKey(accountIdHex),
+            if (!root.backend) { onError(qsTr("Wallet backend unavailable.")); return }
+            logos.watch(root.backend.getPublicAccountKey(accountIdHex),
                 function (key) {
-                    const commitment = (key || "").trim().toLowerCase()
-                    if (!/^[0-9a-f]{64}$/.test(commitment)) {
-                        depositTargetDialog.fail(qsTr("Couldn't read this account's key. Is the account synced?"))
-                        return
-                    }
-                    const target = root.depositTargetOf(accountIdHex, commitment)
-                    if (!target) {
-                        depositTargetDialog.fail(qsTr("Couldn't reach the LEZ sequencer to look up its deposit channel. Check the network and try again."))
-                        return
-                    }
-                    finish(true, target, "")
-                    depositTargetDialog.finish()
+                    const commitment = String(key || "").trim().toLowerCase()
+                    if (/^[0-9a-f]{64}$/.test(commitment))
+                        onCommitment(commitment)
+                    else
+                        onError(qsTr("Couldn't read this account's key. Is the account synced?"))
                 },
                 function (err) { onError(qsTr("Error: %1").arg(err)) })
         }
 
         function code(commitment) {
             return Base58.encode("010000" + commitment)
-        }
-    }
-
-    // The Bridge tab's "From the Logos Blockchain" side: the deposit code for the account it shows.
-    QtObject {
-        id: depositInfo
-        objectName: "depositInfo"
-
-        property string accountId: ""
-        property string depositCode: ""
-        property bool loading: false
-
-        function select(accountIdHex) {
-            accountId = accountIdHex
-            depositCode = ""
-            loading = accountIdHex.length > 0
-            if (!loading) return
-            // A reply for an account no longer selected is dropped: lookups can return out of
-            // order when the picker moves on before the backend answers.
-            deposit.lookup(accountIdHex,
-                function (commitment) {
-                    if (depositInfo.accountId !== accountIdHex) return
-                    depositInfo.loading = false
-                    depositInfo.depositCode = deposit.code(commitment)
-                },
-                function () {
-                    if (depositInfo.accountId !== accountIdHex) return
-                    depositInfo.loading = false
-                })
         }
     }
 
@@ -527,19 +495,7 @@ Rectangle {
             deposit.lookup(accountIdHex,
                 function (commitment) {
                     if (reqId !== requestId) return  // replaced or expired while the key was looked up
-                    // The channel ships with the release (metadata.json's lez_testnet preset); for
-                    // another sequencer it is unknown and left out rather than guessed.
-                    const answer = {
-                        account_id: Base58.encode(accountIdHex),
-                        account_id_hex: accountIdHex,
-                        key_commitment_hex: commitment,
-                        deposit_code: deposit.code(commitment)
-                    }
-                    if (backend.depositChannelId.length > 0)
-                        answer.channel_id = backend.depositChannelId
-                    if (backend.sequencerAddr.length > 0)
-                        answer.sequencer = backend.sequencerAddr
-                    finish(reqId, true, answer, "")
+                    finish(reqId, true, root.depositTargetOf(accountIdHex, commitment), "")
                     receiveDepositDialog.finish()
                 },
                 function (message) {
@@ -968,7 +924,7 @@ Rectangle {
                     function onTabReselected(key) { if (key === "balance") dashboardView.openAccountId = "" }
                 }
                 sequencerAddr: backend ? backend.sequencerAddr : ""
-                channelId: root.backend ? root.backend.channelId : ""
+                channelId: root.backend ? root.backend.depositChannelId : ""
                 accountInfo: accountInfoStore.entries
                 bridgeInNote: bridgeIn.note
                 bridgeInNoteIsError: bridgeIn.noteIsError

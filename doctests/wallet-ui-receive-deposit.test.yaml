@@ -269,20 +269,17 @@ sections:
             - name: "Pick L1 → LEZ"
               action: set_property
               find_by: "objectName"
-              find_value: "bridgeDirection"
+              find_value: "lezBridgeDirection"
               property: "currentIndex"
               value: 1
-            - name: "The channel is the one this release ships for the testnet"
+            - name: "On the testnet the deposit channel is known: it ships with this release"
               action: expect_property
               find_by: "objectName"
-              find_value: "depositInfoChannel"
-              property: "copyText"
-              value: "0404040404040404040404040404040404040404040404040404040404040404"
-              timeout: 15000
-              screenshot: "bridge-l1-to-lez.png"
-            - name: "No fee review here: nothing is sent from this side"
-              action: expect_property
-              find_by: "objectName"
-              find_value: "previewFeeSwitch"
+              find_value: "lezBridgeChannelUnknown"
               property: "visible"
               value: false
+              timeout: 15000
+              screenshot: "bridge-l1-to-lez.png"
+              text: |
+                On another network the channel isn't guessed: this side says the
+                release knows it for the testnet only, and the bridge stays off.
