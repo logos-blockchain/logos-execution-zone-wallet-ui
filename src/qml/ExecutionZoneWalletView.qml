@@ -235,6 +235,24 @@ Rectangle {
 
         property string requestId: ""
         property string requester: ""
+        property double receivedAt: 0
+        // Basecamp stops waiting for an answer 10 minutes after it hands a request to this app
+        // (IntentBroker's backstop) and tells the requester it timed out. A request older than
+        // that is dropped here too, so nobody is asked to answer an app that has given up.
+        property int deadlineMs: 10 * 60 * 1000
+
+        function expired() {
+            return requestId.length > 0 && Date.now() - receivedAt >= deadlineMs
+        }
+
+        // No respond(): Basecamp has already answered the requester.
+        function drop() {
+            requestId = ""
+            requester = ""
+            deadline.stop()
+            if (depositTargetDialog.opened)
+                depositTargetDialog.finish()     // closes without declining
+        }
 
         // One request at a time: a newer one replaces the one waiting, which is told
         // "cancelled". If the dialog is up it now answers the newer request, so it names that
@@ -245,6 +263,8 @@ Rectangle {
                 logos.respond(requestId, false, undefined, "cancelled")
             requestId = reqId
             requester = requesterName || ""
+            receivedAt = Date.now()
+            deadline.restart()
             if (depositTargetDialog.opened)
                 depositTargetDialog.retarget(requester)
             else
@@ -252,6 +272,7 @@ Rectangle {
         }
 
         function show() {
+            if (expired()) { drop(); return }
             if (requestId.length === 0 || !root.ready || !d.isWalletOpen || depositTargetDialog.opened)
                 return
             depositTargetDialog.requesterName = requester
@@ -263,6 +284,7 @@ Rectangle {
             if (reqId.length === 0 || reqId !== requestId) return
             logos.respond(reqId, ok, data, error)
             requestId = ""
+            deadline.stop()
         }
 
         function answer(accountIdHex) {
@@ -270,7 +292,7 @@ Rectangle {
             if (!backend) { depositTargetDialog.fail(qsTr("Wallet backend unavailable.")); return }
             logos.watch(backend.getPublicAccountKey(accountIdHex),
                 function (key) {
-                    if (reqId !== requestId) return  // replaced while the key was looked up
+                    if (reqId !== requestId) return  // replaced or expired while the key was looked up
                     const commitment = (key || "").trim().toLowerCase()
                     if (!/^[0-9a-f]{64}$/.test(commitment)) {
                         depositTargetDialog.fail(qsTr("Couldn't read this account's key. Is the account synced?"))
@@ -295,6 +317,14 @@ Rectangle {
                     if (reqId === requestId) depositTargetDialog.fail(qsTr("Error: %1").arg(err))
                 })
         }
+    }
+
+    // Drops a request that reaches Basecamp's deadline, whether it is waiting for the wallet
+    // to open or on screen. show() checks the time too, for a timer delayed by a suspend.
+    Timer {
+        id: deadline
+        interval: depositTarget.deadlineMs
+        onTriggered: if (depositTarget.expired()) depositTarget.drop()
     }
 
     Connections {
