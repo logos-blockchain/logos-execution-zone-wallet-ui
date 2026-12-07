@@ -1,15 +1,5 @@
 #include "LEZWalletBackend.h"
 
-#include <QEventLoop>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
-#include <QRegularExpression>
-#include <QUrl>
-
-
 #include <algorithm>
 #include <QAbstractItemModel>
 #include <QClipboard>
@@ -38,7 +28,9 @@ namespace {
     const char CONFIG_PATH_KEY[] = "configPath";
     const char STORAGE_PATH_KEY[] = "storagePath";
     const char LEZ_MODULE[] = "lez_core";
-    const char TESTNET_URL[] = "https://testnet.lez.logos.co";
+    // From metadata.json's lez_testnet preset (CMakeLists.txt passes them in).
+    const char TESTNET_URL[] = LEZ_TESTNET_SEQUENCER;
+    const char TESTNET_CHANNEL_ID[] = LEZ_TESTNET_CHANNEL_ID;
     const char LOCALHOST_URL[] = "http://127.0.0.1:3040";
     const int WALLET_FFI_SUCCESS = 0;
     // wallet_ffi_open: the storage did not decrypt (wrong password, or a damaged file).
@@ -157,6 +149,7 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     setLastSyncedBlock(0);
     setCurrentBlockHeight(0);
     setTestnetUrl(QString::fromLatin1(TESTNET_URL));
+    setDepositChannelId(QString());
     setLocalhostUrl(QString::fromLatin1(LOCALHOST_URL));
 
     // Load persisted config/storage paths.
@@ -388,6 +381,20 @@ void LEZWalletBackend::refreshSequencerAddr()
     const QString addr = m_logos->lez_core.get_sequencer_addr();
     if (sequencerAddr() != addr)
         setSequencerAddr(addr);
+
+    // The deposit channel is known only for the testnet preset this release ships. For localhost
+    // or any other sequencer it isn't guessed: "" means unknown, and a deposit answer leaves it out.
+    const auto bare = [](QString url) {
+        url = url.trimmed();
+        while (url.endsWith(QLatin1Char('/')))
+            url.chop(1);
+        return url;
+    };
+    const QString channel = bare(addr) == bare(QString::fromLatin1(TESTNET_URL))
+                                ? QString::fromLatin1(TESTNET_CHANNEL_ID)
+                                : QString();
+    if (depositChannelId() != channel)
+        setDepositChannelId(channel);
 }
 
 QString LEZWalletBackend::createAccountPublic()
@@ -414,39 +421,6 @@ QString LEZWalletBackend::getBalance(QString accountIdHex, bool isPublic)
 QString LEZWalletBackend::getPublicAccountKey(QString accountIdHex)
 {
     return m_logos->lez_core.get_public_account_initial_key(accountIdHex);
-}
-
-QString LEZWalletBackend::getChannelId()
-{
-    QString addr = sequencerAddr();
-    if (addr.isEmpty())
-        addr = m_logos->lez_core.get_sequencer_addr();
-    const QUrl url(addr);
-    if (!url.isValid() || url.scheme().isEmpty())
-        return QString();
-
-    QNetworkAccessManager nam;
-    QNetworkRequest req(url);
-    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    req.setTransferTimeout(10000);
-    QNetworkReply* reply = nam.post(req, QByteArrayLiteral(
-        R"({"jsonrpc":"2.0","id":1,"method":"getChannelId","params":[]})"));
-    QEventLoop loop;
-    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    loop.exec();
-
-    QString channel;
-    if (reply->error() == QNetworkReply::NoError) {
-        const QString result = QJsonDocument::fromJson(reply->readAll()).object()
-                                   .value(QStringLiteral("result")).toString().trimmed().toLower();
-        static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
-        if (hex.match(result).hasMatch())
-            channel = result;
-    } else {
-        qWarning() << "LEZWalletBackend: getChannelId failed:" << reply->errorString();
-    }
-    reply->deleteLater();
-    return channel;
 }
 
 QString LEZWalletBackend::getPrivateAccountKeys(QString accountIdHex)

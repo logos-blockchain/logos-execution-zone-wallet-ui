@@ -20,7 +20,7 @@ ColumnLayout {
     readonly property var walletBackend: logos.module("lez_wallet_ui")
 
     property string keyCommitment: ""
-    property string channelId: ""
+    readonly property string channelId: root.walletBackend ? root.walletBackend.depositChannelId : ""
     property bool loading: false
     readonly property string depositCode: keyCommitment.length === 64
                                           ? Base58.encode("010000" + keyCommitment) : ""
@@ -39,10 +39,6 @@ ColumnLayout {
                 root.keyCommitment = /^[0-9a-f]{64}$/.test(k) ? k : ""
             },
             function () { root.loading = false })
-        if (root.channelId.length === 0)
-            logos.watch(root.walletBackend.getChannelId(),
-                function (ch) { root.channelId = ch || "" },
-                function () {})
     }
 
     Component.onCompleted: refresh()
@@ -114,7 +110,8 @@ ColumnLayout {
                     font.pixelSize: Theme.typography.secondaryText
                     color: field.value.length > 0 ? Theme.palette.text : Theme.palette.textTertiary
                     text: field.value.length > 0 ? field.value
-                                                         : (root.loading ? qsTr("Loading…") : qsTr("Not available yet"))
+                                                         : (root.loading ? qsTr("Loading…")
+                                                                         : (index === 1 ? qsTr("Unknown for this sequencer") : qsTr("Not available yet")))
                 }
                 LogosButton {
                     text: qsTr("Copy")

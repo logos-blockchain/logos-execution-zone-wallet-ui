@@ -225,8 +225,8 @@ Rectangle {
 
     // Another app asks where a deposit from the Logos Blockchain should land (lez.choose_deposit_account).
     // The user picks a public account here; the answer carries its deposit code (the bridge
-    // metadata: base58 of 01 00 00 + the account's 32-byte key commitment) and the channel this
-    // wallet's sequencer reads, so the requester never builds either. A request that arrives before
+    // metadata: base58 of 01 00 00 + the account's 32-byte key commitment) and, on the testnet,
+    // the channel this release ships with, so the requester never builds either. A request that arrives before
     // the wallet is open waits until it is.
     QtObject {
         id: depositTarget
@@ -264,23 +264,20 @@ Rectangle {
                         depositTargetDialog.fail(qsTr("Couldn't read this account's key. Is the account synced?"))
                         return
                     }
-                    logos.watch(backend.getChannelId(),
-                        function (channel) {
-                            if (!channel) {
-                                depositTargetDialog.fail(qsTr("Couldn't reach the LEZ sequencer to look up its deposit channel. Check the network and try again."))
-                                return
-                            }
-                            finish(true, {
-                                account_id: Base58.encode(accountIdHex),
-                                account_id_hex: accountIdHex,
-                                key_commitment_hex: commitment,
-                                deposit_code: Base58.encode("010000" + commitment),
-                                channel_id: channel,
-                                sequencer: backend.sequencerAddr
-                            }, "")
-                            depositTargetDialog.finish()
-                        },
-                        function (err) { depositTargetDialog.fail(qsTr("Error: %1").arg(err)) })
+                    // The channel ships with the release (metadata.json's lez_testnet preset); for
+                    // another sequencer it is unknown and left out rather than guessed.
+                    const answer = {
+                        account_id: Base58.encode(accountIdHex),
+                        account_id_hex: accountIdHex,
+                        key_commitment_hex: commitment,
+                        deposit_code: Base58.encode("010000" + commitment)
+                    }
+                    if (backend.depositChannelId.length > 0)
+                        answer.channel_id = backend.depositChannelId
+                    if (backend.sequencerAddr.length > 0)
+                        answer.sequencer = backend.sequencerAddr
+                    finish(true, answer, "")
+                    depositTargetDialog.finish()
                 },
                 function (err) { depositTargetDialog.fail(qsTr("Error: %1").arg(err)) })
         }
