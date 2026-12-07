@@ -219,11 +219,8 @@ sections:
                 dialog behind the first would leave the user answering an app
                 they can no longer see.
             - name: "and the dialog names App B, so the pick goes to the app it says"
-              action: expect_property
-              find_by: "objectName"
-              find_value: "receiveDepositDialog"
-              property: "requesterName"
-              value: "App B"
+              action: expect_texts
+              texts: ["App B wants to send tokens from the Logos Blockchain into LEZ. Choose the account that receives them."]
               screenshot: "receive-deposit-replaced.png"
             - name: "Close it"
               action: click_object
