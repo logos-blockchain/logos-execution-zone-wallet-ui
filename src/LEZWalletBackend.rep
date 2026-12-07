@@ -11,6 +11,9 @@ class LEZWalletBackend
     PROP(int currentBlockHeight READONLY)
     PROP(QString sequencerAddr READONLY)
     PROP(QString testnetUrl READONLY)
+    // The channel a deposit into this wallet names: metadata.json's lez_testnet.channel_id while
+    // the wallet uses the testnet sequencer, else "" (unknown: not guessed for other sequencers).
+    PROP(QString depositChannelId READONLY)
     PROP(QString localhostUrl READONLY)
 
     SLOT(QString createAccountPublic())

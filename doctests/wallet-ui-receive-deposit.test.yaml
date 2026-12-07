@@ -1,0 +1,288 @@
+name: "LEZ Wallet: answering another app's request for a deposit account"
+output: wallet-ui-receive-deposit.md
+release: ""
+
+intro: |
+  This doc-test drives the `logos-execution-zone-wallet-ui` standalone app
+  **headless** through the **Receive a deposit** dialog: the wallet's answer to
+  another app's `lez.choose_deposit_account` request. A Blockchain app asks it so
+  that a deposit from the Logos Blockchain lands in an account the user picked,
+  without the Blockchain app handling keys or building the deposit code itself.
+
+  The standalone app has no second app to send the request, so each case hands
+  the request to the wallet's request handler (`receiveDepositRequests.receive`)
+  directly, exactly as Basecamp does when it delivers one. What is checked is the
+  wallet's side of the contract:
+
+  1. **Pick**: the user chooses a public account and the request is answered.
+  2. **Cancel**: closing the dialog answers "cancelled".
+  3. **A newer request replaces an older one**: one request at a time, and the
+     dialog names the app it now answers, so the account picked for one app can
+     never go to another.
+  4. **An expired request**: Basecamp stops waiting 10 minutes after handing a
+     request over; the wallet drops it too instead of asking the user to answer
+     nobody.
+
+  The Bridge tab's **L1 → LEZ** side shows the same deposit code, and the channel
+  this release ships for the testnet (`metadata.json`'s `lez_testnet` preset).
+
+what_you_build: "The LEZ wallet UI standalone app, launched headless on an isolated profile, with a new wallet, driven through the Receive a deposit dialog and the Bridge tab's L1 → LEZ side."
+
+what_you_learn:
+  - What the wallet answers to lez.choose_deposit_account, and when it answers nothing
+  - Why a newer request takes over the open dialog instead of queueing behind it
+  - Why the deposit channel comes from the release, not from the sequencer
+
+prerequisites:
+  - |
+    **Nix** with flakes enabled, and **a Linux machine** (the run isolates
+    `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, which macOS ignores). See the
+    onboarding doc-test for the setup.
+
+sections:
+  - title: "Build the qt-mcp test driver"
+    step: true
+    text: |
+      [`logos-qt-mcp`](https://github.com/logos-co/logos-qt-mcp) connects to the
+      app's QML inspector and drives it. Build it once and link it as
+      `./result-mcp`.
+    steps:
+      - title: "Build logos-qt-mcp"
+        run: "nix build 'github:logos-co/logos-qt-mcp' -o result-mcp"
+        check_file: "result-mcp"
+
+  - title: "Isolate the run from your real wallet data"
+    step: true
+    text: |
+      `XDG_CONFIG_HOME` and `XDG_DATA_HOME` point at a scratch directory, so the
+      wallet this run creates never touches yours.
+    steps:
+      - title: "Create the scratch data directories"
+        run: "mkdir -p lez-home/config lez-home/data && echo ok"
+        check_file: "lez-home/data"
+
+  - title: "Create a wallet, then answer deposit requests"
+    step: true
+    text: |
+      A fresh profile, the create route with the testnet preset, and the
+      recovery phrase acknowledged. A new wallet starts with a public account,
+      which is what a deposit needs.
+    steps:
+      - title: "Launch on a clean profile and create a wallet"
+        ui_test:
+          launch: "XDG_CONFIG_HOME=$PWD/lez-home/config XDG_DATA_HOME=$PWD/lez-home/data nix run github:logos-blockchain/logos-execution-zone-wallet-ui{release} --no-write-lock-file -- --height 1400 --user-dir $PWD/lez-home/data/basecamp"
+          qt_mcp: "result-mcp"
+          build_timeout: 2400
+          launch_timeout: 2400
+          tests:
+            - name: "The app opens on the welcome screen"
+              action: wait_for
+              texts: ["LEZ Wallet", "Set up your wallet"]
+              timeout: 60000
+            - name: "Let the page transition settle"
+              action: sleep
+              ms: 1500
+            - name: "Enter setup"
+              action: click_object
+              find_by: "objectName"
+              find_value: "lezSetUpWalletButton"
+            - name: "Let the page transition settle"
+              action: sleep
+              ms: 1500
+            - name: "Create is preselected: continue to the network step"
+              action: click_object
+              find_by: "objectName"
+              find_value: "lezOnboardingAdvanceButton"
+            - name: "Let the page transition settle"
+              action: sleep
+              ms: 1500
+            - name: "Keep the testnet preset: continue to the password step"
+              action: click_object
+              find_by: "objectName"
+              find_value: "lezOnboardingAdvanceButton"
+            - name: "Let the page transition settle"
+              action: sleep
+              ms: 1500
+            - name: "Enter a password"
+              action: set_text
+              find_by: "objectName"
+              find_value: "lezCreatePasswordField"
+              value: "doctest-passphrase"
+            - name: "Confirm it"
+              action: set_text
+              find_by: "objectName"
+              find_value: "lezCreateConfirmField"
+              value: "doctest-passphrase"
+            - name: "Create the wallet"
+              action: click
+              target: "Create Wallet"
+            - name: "Wait for the recovery phrase"
+              action: wait_for
+              texts: ["Open wallet"]
+              timeout: 120000
+            - name: "Let the page transition settle"
+              action: sleep
+              ms: 1500
+            - name: "Acknowledge the phrase"
+              action: click_object
+              find_by: "objectName"
+              find_value: "lezPhraseAcknowledgeCheckbox"
+            - name: "Finish setup"
+              action: click_object
+              find_by: "objectName"
+              find_value: "lezOnboardingAdvanceButton"
+            - name: "The dashboard is reached"
+              action: wait_for
+              texts: ["Accounts"]
+              timeout: 30000
+            - name: "Let the dashboard settle"
+              action: sleep
+              ms: 3000
+
+            # ── Pick ──
+            - name: "A Blockchain app asks where its deposit should land"
+              action: call_method
+              find_by: "objectName"
+              find_value: "receiveDepositRequests"
+              method: "receive"
+              args: ["doctest-pick", "Blockchain"]
+            - name: "The wallet asks the user, naming the app"
+              action: wait_for
+              texts:
+                - "Receive a deposit"
+                - "Blockchain wants to send tokens from the Logos Blockchain into LEZ. Choose the account that receives them."
+              timeout: 15000
+              screenshot: "receive-deposit-dialog.png"
+            - name: "Use the account shown"
+              action: click_object
+              find_by: "objectName"
+              find_value: "receiveDepositConfirm"
+            - name: "The request is answered and nothing is left waiting"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "receiveDepositRequests"
+              property: "requestId"
+              value: ""
+              timeout: 15000
+              text: |
+                The answer carries the account, its deposit code (base58 of
+                01 00 00 + the account's key commitment) and, on the testnet,
+                the channel from metadata.json. On another sequencer the channel
+                is left out rather than guessed.
+
+            # ── Cancel ──
+            - name: "Another request"
+              action: call_method
+              find_by: "objectName"
+              find_value: "receiveDepositRequests"
+              method: "receive"
+              args: ["doctest-cancel", "Blockchain"]
+            - name: "Let the dialog open"
+              action: sleep
+              ms: 1500
+            - name: "Cancel it"
+              action: click_object
+              find_by: "objectName"
+              find_value: "receiveDepositCancel"
+            - name: "Cancelling answers the request too"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "receiveDepositRequests"
+              property: "requestId"
+              value: ""
+              timeout: 5000
+
+            # ── A newer request replaces an older one ──
+            - name: "App A asks"
+              action: call_method
+              find_by: "objectName"
+              find_value: "receiveDepositRequests"
+              method: "receive"
+              args: ["doctest-a", "App A"]
+            - name: "Let the dialog open"
+              action: sleep
+              ms: 1500
+            - name: "App B asks while App A's dialog is open"
+              action: call_method
+              find_by: "objectName"
+              find_value: "receiveDepositRequests"
+              method: "receive"
+              args: ["doctest-b", "App B"]
+            - name: "The request on screen is App B's"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "receiveDepositRequests"
+              property: "requestId"
+              value: "doctest-b"
+              text: |
+                App A is told "cancelled". One request at a time: a second
+                dialog behind the first would leave the user answering an app
+                they can no longer see.
+            - name: "and the dialog names App B, so the pick goes to the app it says"
+              action: expect_texts
+              texts: ["App B wants to send tokens from the Logos Blockchain into LEZ. Choose the account that receives them."]
+              screenshot: "receive-deposit-replaced.png"
+            - name: "Close it"
+              action: click_object
+              find_by: "objectName"
+              find_value: "receiveDepositCancel"
+            - name: "Let the dialog close"
+              action: sleep
+              ms: 1000
+
+            # ── An expired request ──
+            - name: "Shorten the deadline for the test (Basecamp's is 10 minutes)"
+              action: set_property
+              find_by: "objectName"
+              find_value: "receiveDepositRequests"
+              property: "deadlineMs"
+              value: 2000
+            - name: "A request arrives"
+              action: call_method
+              find_by: "objectName"
+              find_value: "receiveDepositRequests"
+              method: "receive"
+              args: ["doctest-expire", "Slow App"]
+            - name: "Wait past the deadline"
+              action: sleep
+              ms: 3500
+            - name: "The request is dropped"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "receiveDepositRequests"
+              property: "requestId"
+              value: ""
+            - name: "and its dialog is gone"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "receiveDepositDialog"
+              property: "visible"
+              value: false
+              text: |
+                Basecamp has already told the requester the request timed out,
+                so the wallet doesn't answer it: it just stops asking.
+
+            # ── The Bridge tab's L1 → LEZ side ──
+            - name: "Open the Bridge tab"
+              action: click
+              target: "Bridge"
+            - name: "Pick L1 → LEZ"
+              action: set_property
+              find_by: "objectName"
+              find_value: "bridgeDirection"
+              property: "currentIndex"
+              value: 1
+            - name: "The channel is the one this release ships for the testnet"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositInfoChannel"
+              property: "copyText"
+              value: "0404040404040404040404040404040404040404040404040404040404040404"
+              timeout: 15000
+              screenshot: "bridge-l1-to-lez.png"
+            - name: "No fee review here: nothing is sent from this side"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "previewFeeSwitch"
+              property: "visible"
+              value: false

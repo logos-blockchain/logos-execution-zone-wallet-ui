@@ -17,6 +17,9 @@ Rectangle {
     property string transferTxHash: ""
     property bool transferResultIsError: false
     property bool transferPending: false
+    property string depositCode: ""
+    property string depositChannelId: ""
+    property bool depositLoading: false
     // Simulate a send and show its fee for review before sending it.
     property alias previewFee: previewFeeSwitch.checked
 
@@ -28,6 +31,7 @@ Rectangle {
     signal transferShieldedOwnedRequested(string fromAccountId, string toAccountId, string amount)
     signal transferDeshieldedRequested(string fromAccountId, string toAccountId, string amount)
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
+    signal depositAccountSelected(string accountId)
 
     radius: Theme.spacing.radiusXlarge
     color: Theme.palette.backgroundSecondary
@@ -73,8 +77,13 @@ Rectangle {
             }
 
             BridgePanel {
+                id: bridgePanel
                 publicAccountModel: root.publicAccountModel
                 transferPending: root.transferPending
+                depositCode: root.depositCode
+                depositChannelId: root.depositChannelId
+                depositLoading: root.depositLoading
+                onDepositAccountSelected: (accountId) => root.depositAccountSelected(accountId)
 
                 onBridgeWithdrawRequested: (fromId, bedrockAccountPkHex, amount) => root.bridgeWithdrawRequested(fromId, bedrockAccountPkHex, amount)
             }
@@ -85,6 +94,8 @@ Rectangle {
             objectName: "previewFeeSwitch"
             text: qsTr("Review the fee before sending")
             checked: true
+            // Not on the Bridge's L1 → LEZ side: nothing is sent from there.
+            visible: mainSectionBar.currentIndex === 0 || bridgePanel.sendsFromHere
         }
 
         // Proof pending indicator

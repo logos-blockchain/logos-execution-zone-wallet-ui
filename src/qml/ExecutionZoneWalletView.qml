@@ -6,6 +6,7 @@ import Logos.Theme
 import Logos.Controls
 import "views"
 import "popups"
+import "Base58.js" as Base58
 
 Rectangle {
     id: root
@@ -132,6 +133,7 @@ Rectangle {
     // A notice raised at startup (saved files gone, a wallet that can't be read) can come before
     // the view is connected: show what the backend holds once it is ready.
     onReadyChanged: {
+        receiveDeposit.show()
         if (!ready) return
         d.updateStack(d.isWalletOpen)
         d.showNotice(LogosNotice.Error, root.backend.notice)
@@ -219,6 +221,178 @@ Rectangle {
                 ffiErrors.applyTransferResult(dashboard, raw)
             })
         }
+    }
+
+    // The one place the deposit code is worked out, for the Bridge tab and for answering
+    // lez.choose_deposit_account: the account's key commitment from the backend, checked to be
+    // 64 hex characters, then base58 of 01 00 00 + it (LEZ v0.4.1's DepositMetadata).
+    QtObject {
+        id: deposit
+
+        function lookup(accountIdHex, onCommitment, onError) {
+            if (!backend) { onError(qsTr("Wallet backend unavailable.")); return }
+            logos.watch(backend.getPublicAccountKey(accountIdHex),
+                function (key) {
+                    const commitment = (key || "").trim().toLowerCase()
+                    if (/^[0-9a-f]{64}$/.test(commitment))
+                        onCommitment(commitment)
+                    else
+                        onError(qsTr("Couldn't read this account's key. Is the account synced?"))
+                },
+                function (err) { onError(qsTr("Error: %1").arg(err)) })
+        }
+
+        function code(commitment) {
+            return Base58.encode("010000" + commitment)
+        }
+    }
+
+    // The Bridge tab's "From the Logos Blockchain" side: the deposit code for the account it shows.
+    QtObject {
+        id: depositInfo
+        objectName: "depositInfo"
+
+        property string accountId: ""
+        property string depositCode: ""
+        property bool loading: false
+
+        function select(accountIdHex) {
+            accountId = accountIdHex
+            depositCode = ""
+            loading = accountIdHex.length > 0
+            if (!loading) return
+            // A reply for an account no longer selected is dropped: lookups can return out of
+            // order when the picker moves on before the backend answers.
+            deposit.lookup(accountIdHex,
+                function (commitment) {
+                    if (depositInfo.accountId !== accountIdHex) return
+                    depositInfo.loading = false
+                    depositInfo.depositCode = deposit.code(commitment)
+                },
+                function () {
+                    if (depositInfo.accountId !== accountIdHex) return
+                    depositInfo.loading = false
+                })
+        }
+    }
+
+    // Another app asks where a deposit from the Logos Blockchain should land (lez.choose_deposit_account).
+    // The user picks a public account here; the answer carries its deposit code (the bridge
+    // metadata: base58 of 01 00 00 + the account's 32-byte key commitment) and, on the testnet,
+    // the channel this release ships with, so the requester never builds either. A request that arrives before
+    // the wallet is open waits until it is.
+    QtObject {
+        id: receiveDeposit
+
+        objectName: "receiveDepositRequests"
+
+        property string requestId: ""
+        property string requester: ""
+        property double receivedAt: 0
+        // Basecamp stops waiting for an answer 10 minutes after it hands a request to this app
+        // (IntentBroker's backstop) and tells the requester it timed out. A request older than
+        // that is dropped here too, so nobody is asked to answer an app that has given up.
+        property int deadlineMs: 10 * 60 * 1000
+
+        function expired() {
+            return requestId.length > 0 && Date.now() - receivedAt >= deadlineMs
+        }
+
+        // No respond(): Basecamp has already answered the requester.
+        function drop() {
+            requestId = ""
+            requester = ""
+            deadline.stop()
+            if (receiveDepositDialog.opened)
+                receiveDepositDialog.finish()     // closes without declining
+        }
+
+        // One request at a time: a newer one replaces the one waiting, which is told
+        // "cancelled". If the dialog is up it now answers the newer request, so it names that
+        // app; a key lookup still running for the older one is dropped when it returns
+        // (answer() keeps the id it was made for).
+        function receive(reqId, requesterName) {
+            if (requestId.length > 0)
+                logos.respond(requestId, false, undefined, "cancelled")
+            requestId = reqId
+            requester = requesterName || ""
+            receivedAt = Date.now()
+            deadline.restart()
+            if (receiveDepositDialog.opened)
+                receiveDepositDialog.retarget(requester)
+            else
+                show()
+        }
+
+        function show() {
+            if (expired()) { drop(); return }
+            if (requestId.length === 0 || !root.ready || !d.isWalletOpen || receiveDepositDialog.opened)
+                return
+            receiveDepositDialog.requesterName = requester
+            receiveDepositDialog.open()
+        }
+
+        // Answers reqId only if it is still the request on screen.
+        function finish(reqId, ok, data, error) {
+            if (reqId.length === 0 || reqId !== requestId) return
+            logos.respond(reqId, ok, data, error)
+            requestId = ""
+            deadline.stop()
+        }
+
+        function answer(accountIdHex) {
+            const reqId = requestId                 // the request this pick was made for
+            deposit.lookup(accountIdHex,
+                function (commitment) {
+                    if (reqId !== requestId) return  // replaced or expired while the key was looked up
+                    // The channel ships with the release (metadata.json's lez_testnet preset); for
+                    // another sequencer it is unknown and left out rather than guessed.
+                    const answer = {
+                        account_id: Base58.encode(accountIdHex),
+                        account_id_hex: accountIdHex,
+                        key_commitment_hex: commitment,
+                        deposit_code: deposit.code(commitment)
+                    }
+                    if (backend.depositChannelId.length > 0)
+                        answer.channel_id = backend.depositChannelId
+                    if (backend.sequencerAddr.length > 0)
+                        answer.sequencer = backend.sequencerAddr
+                    finish(reqId, true, answer, "")
+                    receiveDepositDialog.finish()
+                },
+                function (message) {
+                    if (reqId === requestId) receiveDepositDialog.fail(message)
+                })
+        }
+    }
+
+    // Drops a request that reaches Basecamp's deadline, whether it is waiting for the wallet
+    // to open or on screen. show() checks the time too, for a timer delayed by a suspend.
+    Timer {
+        id: deadline
+        interval: receiveDeposit.deadlineMs
+        onTriggered: if (receiveDeposit.expired()) receiveDeposit.drop()
+    }
+
+    Connections {
+        target: logos
+        function onIntentRequested(requestId, intent, params, requesterName) {
+            if (intent === "lez.choose_deposit_account")
+                receiveDeposit.receive(requestId, requesterName)
+        }
+    }
+
+    // A request waiting for the wallet to open is shown once it is.
+    Connections {
+        target: d
+        function onIsWalletOpenChanged() { receiveDeposit.show() }
+    }
+
+    ReceiveDepositDialog {
+        id: receiveDepositDialog
+        publicAccountModel: root.publicAccountModel
+        onAccountChosen: (accountIdHex) => receiveDeposit.answer(accountIdHex)
+        onDeclined: receiveDeposit.finish(receiveDeposit.requestId, false, undefined, "cancelled")
     }
 
     FeeConfirmDialog {
@@ -406,6 +580,10 @@ Rectangle {
                 privateAccountModel: root.privateAccountModel
                 lastSyncedBlock: backend ? backend.lastSyncedBlock : 0
                 currentBlockHeight: backend ? backend.currentBlockHeight : 0
+                depositCode: depositInfo.depositCode
+                depositChannelId: backend ? backend.depositChannelId : ""
+                depositLoading: depositInfo.loading
+                onDepositAccountSelected: (accountId) => depositInfo.select(accountId)
 
                 onCreatePublicAccountRequested: {
                     if (!backend) { console.warn("backend is null"); return }
