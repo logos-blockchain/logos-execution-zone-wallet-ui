@@ -261,12 +261,18 @@ Rectangle {
             depositCode = ""
             loading = accountIdHex.length > 0
             if (!loading) return
+            // A reply for an account no longer selected is dropped: lookups can return out of
+            // order when the picker moves on before the backend answers.
             deposit.lookup(accountIdHex,
                 function (commitment) {
+                    if (depositInfo.accountId !== accountIdHex) return
                     depositInfo.loading = false
                     depositInfo.depositCode = deposit.code(commitment)
                 },
-                function () { depositInfo.loading = false })
+                function () {
+                    if (depositInfo.accountId !== accountIdHex) return
+                    depositInfo.loading = false
+                })
         }
     }
 
