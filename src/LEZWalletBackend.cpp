@@ -23,6 +23,8 @@
 #include "logos_api_client.h"
 #include "logos_sdk.h"
 
+#include "deposit_target.h"
+
 namespace {
 constexpr int POLL_INTERVAL_MS = 15000;
 // syncProblem's codes (see the .rep).
@@ -190,6 +192,8 @@ LEZWalletBackend::LEZWalletBackend(QObject* parent)
     setLocalhostUrl(QString::fromLatin1(LOCALHOST_URL));
     setDevnetUrl(QString());
     setSyncProblem(SYNC_OK);
+    setDepositRequest(QString());
+    setDepositRequester(QString());
 
     // Load persisted config/storage paths.
     QSettings s(SETTINGS_ORG, SETTINGS_APP);
@@ -211,6 +215,17 @@ LEZWalletBackend::LEZWalletBackend(QObject* parent)
     connect(m_explorer, &ExplorerService::searchAnswered, this, &LEZWalletBackend::explorerSearchAnswered);
     connect(m_explorer, &ExplorerService::settingsAnswered, this, &LEZWalletBackend::explorerSettingsAnswered);
     forwardExplorerState();
+
+    // Intents through intents_module: the view shows the deposit request waiting and what an
+    // ask came to.
+    m_intents = new LezIntents(this);
+    connect(m_intents, &LezIntents::depositRequestChanged, this,
+            [this](const QString& request, const QString& requester) {
+                setDepositRequester(requester);
+                setDepositRequest(request);
+            });
+    connect(m_intents, &LezIntents::asked, this, &LEZWalletBackend::intentAsked);
+    connect(m_intents, &LezIntents::closed, this, [this] { unloadFinished(); });
 
     // On quit: stop polling first, so no tick runs against a lez_core that is shutting down
     // (and holds the window behind the IPC timeout), then save. The host may not call
@@ -248,22 +263,8 @@ void LEZWalletBackend::onContextReady()
         if (m_explorer->networkKey().isEmpty())
             m_explorer->setNetwork(explorerNetworkFor(last.isEmpty() ? m_presets.testnet.sequencer : last));
     });
-}
 
-// The app is closing (its last view went): lez_core stays up, so stop the follower this app
-// started rather than leave it syncing for nobody (lez-explorer-ui#46), and stop polling.
-LogosShutdown LEZWalletBackend::aboutToUnload()
-{
-    if (m_pollTimer)
-        m_pollTimer->stop();
-    if (m_balanceRetry)
-        m_balanceRetry->stop();
-    saveWallet();
-    if (m_logos && !m_explorerShutDown) {
-        m_explorerShutDown = true;
-        m_explorer->shutdown();
-    }
-    return LogosShutdown::Synchronous;
+    m_intents->attach(m_logos);
 }
 
 // metadata.json's lez_networks, from this module's own metadata.json (the builder copies it
@@ -650,7 +651,11 @@ QString LEZWalletBackend::getBalance(QString accountIdHex, bool isPublic)
 
 QString LEZWalletBackend::getPublicAccountKey(QString accountIdHex)
 {
-    return m_logos->lez_core.get_public_account_initial_key(accountIdHex);
+    const QString key = m_logos->lez_core.get_public_account_initial_key(accountIdHex);
+    const QString commitment = key.trimmed().toLower();
+    if (deposit_target::isHex32(commitment.toStdString()))
+        m_commitments.insert(accountIdHex.trimmed().toLower(), commitment);
+    return key;
 }
 
 QString LEZWalletBackend::publicAccountOnChain(QString accountIdHex)
@@ -1091,3 +1096,102 @@ void LEZWalletBackend::explorerResetSequencerCache() { m_explorer->resetSequence
 void LEZWalletBackend::explorerLoadMoreBlocks() { m_explorer->loadMoreBlocks(); }
 void LEZWalletBackend::explorerLoadPage(QString key, QString type, QString param) { m_explorer->loadPage(key, type, param); }
 void LEZWalletBackend::explorerSearch(int ticket, QString query) { m_explorer->search(ticket, query); }
+
+// ---- Intents, through intents_module (LezIntents) ---------------------------------------------
+
+QString LEZWalletBackend::deliver(const QString& dispatch, const QString& intent, const QString& paramsJson,
+                                  const QString& requester)
+{
+    return m_intents->deliver(dispatch, intent, paramsJson, requester);
+}
+
+// A deposit into a network without a channel goes wherever the Blockchain app's own channel
+// points, which on any network but its own never arrives here: no answer without one. Refused
+// failed: intents_module keeps unavailable for itself (no provider), and turns it into failed.
+QString LEZWalletBackend::presentDepositRequest(QString request)
+{
+    if (request.isEmpty() || request != depositRequest())
+        return QStringLiteral("replaced");
+    if (!depositChannelId().isEmpty())
+        return QString();
+    m_intents->refuseDeposit(request, QStringLiteral("failed"), QStringLiteral("this network has no deposit channel"));
+    return QStringLiteral("no_channel");
+}
+
+QString LEZWalletBackend::answerDepositRequest(QString request, QString accountIdHex)
+{
+    if (!request.isEmpty() && request == depositRequest() && depositChannelId().isEmpty())
+        return QStringLiteral("no_channel");
+    return m_intents->answerDeposit(request, [this, accountIdHex] { return depositTargetOf(accountIdHex); });
+}
+
+void LEZWalletBackend::declineDepositRequest(QString request)
+{
+    m_intents->declineDeposit(request);
+}
+
+void LEZWalletBackend::askBridge(QString accountIdHex, QString label)
+{
+    QJsonObject target = m_intents->closing() ? QJsonObject() : depositTargetOf(accountIdHex);
+    // The account's name, which the Blockchain app shows for the recipient instead of its id.
+    if (!target.isEmpty() && !label.trimmed().isEmpty())
+        target.insert(QStringLiteral("label"), label.trimmed());
+    m_intents->askBridge(target);
+}
+
+void LEZWalletBackend::askReceiveAddress()
+{
+    m_intents->askReceiveAddress();
+}
+
+void LEZWalletBackend::askOpenBlockchainApp()
+{
+    m_intents->askOpenBlockchainApp();
+}
+
+QJsonObject LEZWalletBackend::depositTargetOf(const QString& accountIdHex)
+{
+    const QString id = accountIdHex.trimmed().toLower();
+    // Only this wallet's public accounts: deposits arrive public.
+    if (!m_logos || !deposit_target::isHex32(id.toStdString())
+        || !(m_accountModel->isPublicAccount(accountIdHex.trimmed(), false)
+             || m_accountModel->isPublicAccount(id, false)))
+        return {};
+    QString commitment = m_commitments.value(id);
+    if (commitment.isEmpty()) {
+        getPublicAccountKey(id);
+        commitment = m_commitments.value(id);
+    }
+    const std::string code = deposit_target::depositCode(commitment.toStdString());
+    // No channel, no target: see presentDepositRequest().
+    if (code.empty() || depositChannelId().isEmpty())
+        return {};
+    QJsonObject target{
+        {QStringLiteral("account_id"), QString::fromStdString(deposit_target::base58FromHex(id.toStdString()))},
+        {QStringLiteral("account_id_hex"), id},
+        {QStringLiteral("key_commitment_hex"), commitment},
+        {QStringLiteral("deposit_code"), QString::fromStdString(code)},
+        // A preset's channel ships with the release; Local's and Custom's are set in Settings.
+        {QStringLiteral("channel_id"), depositChannelId()},
+    };
+    if (!sequencerAddr().isEmpty())
+        target.insert(QStringLiteral("sequencer"), sequencerAddr());
+    return target;
+}
+
+// Nothing new starts: no wallet or Explorer poll. lez_core stays up, so the follower this app
+// started is stopped rather than left syncing for nobody (lez-explorer-ui#46). LezIntents answers
+// and withdraws what it holds.
+LogosShutdown LEZWalletBackend::aboutToUnload()
+{
+    if (m_pollTimer)
+        m_pollTimer->stop();
+    if (m_balanceRetry)
+        m_balanceRetry->stop();
+    saveWallet();
+    if (m_logos && !m_explorerShutDown) {
+        m_explorerShutDown = true;
+        m_explorer->shutdown();
+    }
+    return m_intents->close();
+}

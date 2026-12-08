@@ -20,9 +20,13 @@ ColumnLayout {
     // --- Public API: data in ---
     property var publicAccountModel: null
     property bool transferPending: false
+    // The Blockchain app's answer to Choose in Blockchain app: {n, outcome, address, label}.
+    property var receiveAddressAnswer: null
+    onReceiveAddressAnswerChanged: d.receiveAddressAnswered(receiveAddressAnswer)
 
     // --- Public API: signals out (match backend: bridge_withdraw) ---
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
+    signal receiveAddressRequested()
 
     QtObject {
         id: d
@@ -63,20 +67,26 @@ ColumnLayout {
             d.pickedKey = "";
             toField.text = "";
         }
+        // The backend asks the Blockchain app (blockchain.receive_address); its answer comes back
+        // as receiveAddressAnswer.
         function chooseInBlockchainApp() {
             d.chooseNote = "";
-            logos.request("blockchain.receive_address", {}, function (res) {
-                // Only a 64-hex key is used; anything else is refused.
-                const key = res.ok && res.data ? String(res.data.address || "").trim().replace(/^0x/, "") : "";
-                if (/^[0-9a-fA-F]{64}$/.test(key))
-                    d.pickKey(key.toLowerCase(), res.data.label);
-                else if (!res.ok && res.error === "unavailable")
-                    d.chooseNote = qsTr("The Blockchain app isn't installed, or this version can't pick an account. Paste the public key instead.");
-                else if (!res.ok && res.error === "cancelled")
-                    d.chooseNote = "";
-                else
-                    d.chooseNote = qsTr("The Blockchain app didn't return a public key. Paste it instead.");
-            });
+            root.receiveAddressRequested();
+        }
+        function receiveAddressAnswered(a) {
+            // Only a 64-hex key reaches here as "ok": the backend refuses anything else.
+            if (!a)
+                return;
+            if (a.outcome === "ok")
+                d.pickKey(a.address, a.label);
+            else if (a.outcome === "unavailable")
+                d.chooseNote = qsTr("The Blockchain app isn't installed, or this version can't pick an account. Paste the public key instead.");
+            else if (a.outcome === "cancelled")
+                d.chooseNote = "";
+            else if (a.outcome === "failed" || a.outcome === "timeout")
+                d.chooseNote = qsTr("Couldn't reach the Blockchain app. Try again, or paste the public key instead.");
+            else
+                d.chooseNote = qsTr("The Blockchain app didn't return a public key. Paste it instead.");
         }
     }
 

@@ -128,4 +128,35 @@ class LEZWalletBackend
     SIGNAL(explorerPageLoaded(QString key, QString part, QVariant value))
     SIGNAL(explorerSearchAnswered(int ticket, QString query, QVariantMap results))
     SIGNAL(explorerSettingsAnswered(QString action, QString code, qlonglong detail))
+
+    // ---- Intents, through intents_module: the backend asks and answers, the view shows ----
+    // A lez.choose_deposit_account request waiting for the person: its id ("" when none waits)
+    // and the asking app. The view shows it once the wallet is open.
+    PROP(QString depositRequest READONLY)
+    PROP(QString depositRequester READONLY)
+    // The view is about to show `request`: "" to show it; "no_channel" when this wallet's network
+    // has no deposit channel, and the request was answered failed (a deposit without one
+    // never arrives here); "replaced" when it isn't the one waiting any more.
+    SLOT(QString presentDepositRequest(QString request))
+    // Answers it with the public account picked: "" when the answer went out, "replaced" when
+    // `request` is not the one waiting any more, "key" when the account's key couldn't be read
+    // and "no_channel" when the network has no deposit channel (the request still waits).
+    SLOT(QString answerDepositRequest(QString request, QString accountIdHex))
+    // The person closed the dialog: answered cancelled.
+    SLOT(void declineDepositRequest(QString request))
+
+    // Asks from the person's click: blockchain.bridge with this public account as the recipient
+    // (L1 -> LEZ; `label`, the account's name, is shown there instead of its id),
+    // blockchain.receive_address for a Logos Blockchain public key (LEZ -> L1), and
+    // basecamp.apps.launch for the Blockchain app. A newer ask of the same intent withdraws the
+    // older one.
+    SLOT(void askBridge(QString accountIdHex, QString label))
+    SLOT(void askReceiveAddress())
+    SLOT(void askOpenBlockchainApp())
+    // An ask ended. `outcome`: "ok", an intents_module error (unavailable, cancelled, timeout,
+    // failed, bad_request, not_declared), "no_target" (askBridge: the account's key or the
+    // network's deposit channel isn't known) or "bad_answer" (the answer isn't what was asked
+    // for). `dataJson`, for "ok": the answer, {address (64 lowercase hex), label} for
+    // blockchain.receive_address.
+    SIGNAL(intentAsked(QString intent, QString outcome, QString dataJson))
 }

@@ -14,12 +14,123 @@
     # Optional: only its contract is read, for the typed client the Explorer's node check uses.
     blockchain_module.url = "github:logos-blockchain/logos-blockchain-module?ref=0.4.0";
     blockchain_module.inputs.logos-module-builder.follows = "logos-module-builder";
+    # contracts/intents.lidl, for the backend's modules().bind_intents(): the
+    # file only, so nothing of intents_module is built or bundled.
+    logos-intents-module = {
+      url = "github:logos-co/logos-intents-module";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+    };
   };
 
-  outputs = inputs@{ logos-module-builder, ... }:
-    logos-module-builder.lib.mkLogosQmlModule {
-      src = ./.;
-      configFile = ./metadata.json;
-      flakeInputs = inputs;
+  outputs = inputs@{ logos-module-builder, logos-intents-module, ... }:
+    let
+      module = logos-module-builder.lib.mkLogosQmlModule {
+        src = ./.;
+        configFile = ./metadata.json;
+        flakeInputs = inputs;
+      };
+
+      # An app whose backend asks for lez.choose_deposit_account through intents_module and
+      # answers what this app asks (blockchain.bridge, blockchain.receive_address), for
+      # tests/intents.mjs and the receive-deposit doc-test. Not shipped.
+      probe = logos-module-builder.lib.mkLogosQmlModule {
+        src = ./tests/fixtures/intent-probe;
+        configFile = ./tests/fixtures/intent-probe/metadata.json;
+        flakeInputs = { inherit logos-module-builder logos-intents-module; };
+      };
+
+      pkgsFor = system: logos-module-builder.inputs.nixpkgs.legacyPackages.${system};
+
+      # `nix run .#ui-tests` also opens the probe beside the app, every request opened at once
+      # (no click in the probe's screen to wait for).
+      withProbe = system: apps:
+        apps // {
+          ui-tests = {
+            type = "app";
+            program = toString ((pkgsFor system).writeShellScript "lez-wallet-ui-tests" ''
+              exec ${apps.ui-tests.program} --module ${probe.packages.${system}.install} --intents-attention immediate "$@"
+            '');
+          };
+        };
+
+      # lez.choose_deposit_account through intents_module: the backend module takes deliveries
+      # (the glue refuses them all when the backend class has no deliver()), and its own
+      # metadata.json, which intents_module reads, provides it and asks for what the app asks.
+      intentProvider = system:
+        let
+          pkgs = pkgsFor system;
+          lm = logos-module-builder.inputs.logos-module.packages.${system}.default;
+          app = module.packages.${system}.default;
+          ext = if pkgs.stdenv.hostPlatform.isDarwin then "dylib" else "so";
+        in pkgs.runCommand "lez-wallet-ui-intent-provider" { nativeBuildInputs = [ pkgs.jq lm ]; } ''
+          set -euo pipefail
+          plugin=${app}/lib/lez_wallet_ui_backend_plugin.${ext}
+          methods=$(lm methods "$plugin" --json | jq -c '[.[].name]')
+          test "$methods" = '["view_endpoint","deliver"]' \
+            || { echo "FAIL: the backend module's methods are $methods"; exit 1; }
+          # grep: 0 found it, 1 didn't, anything else couldn't read the plugin, which proves nothing.
+          rc=0; grep -aq "has no QString deliver" "$plugin" || rc=$?
+          case $rc in
+            0) echo "FAIL: LEZWalletBackend has no deliver(), so every delivery is refused"; exit 1 ;;
+            1) ;;
+            *) echo "FAIL: could not read $plugin (grep exit $rc)"; exit 1 ;;
+          esac
+          echo "PASS: the backend module hands deliveries to LEZWalletBackend::deliver()"
+          meta=${app}/lib/lez_wallet_ui_backend/metadata.json
+          jq -e '.provides | any(.intent == "lez.choose_deposit_account")' "$meta" > /dev/null \
+            || { echo "FAIL: the backend's metadata.json does not provide lez.choose_deposit_account"; exit 1; }
+          for intent in blockchain.bridge blockchain.receive_address basecamp.apps.launch; do
+            jq -e --arg i "$intent" '.uses | any(.intent == $i)' "$meta" > /dev/null \
+              || { echo "FAIL: the backend's metadata.json does not ask for $intent"; exit 1; }
+          done
+          echo "PASS: the backend's metadata.json provides lez.choose_deposit_account and asks for what the app asks"
+          touch $out
+        '';
+
+      # Plain C++, without Qt or Basecamp: lez.choose_deposit_account's bookkeeping, the deposit
+      # target's code, and what intents_module's replies to the backend's own asks mean.
+      unitTest = system: name: test: sources:
+        (pkgsFor system).runCommandCC "lez-wallet-ui-${name}" { } ''
+          $CXX -std=c++17 -Wall -Wextra -Werror -I${./src} ${test} ${builtins.concatStringsSep " " (map (s: "${s}") sources)} -o test
+          ./test
+          touch $out
+        '';
+
+      # LezIntents end to end, against a fake intents_module (tests/backend).
+      backendTest = system:
+        let pkgs = pkgsFor system;
+        in pkgs.stdenv.mkDerivation {
+          name = "lez-wallet-ui-backend-test";
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [ ./src ./tests/backend ];
+          };
+          nativeBuildInputs = [ pkgs.cmake pkgs.qt6.qtbase ];
+          buildInputs = [ pkgs.qt6.qtbase ];
+          dontWrapQtApps = true;
+          cmakeDir = "../tests/backend";
+          cmakeFlags = [ "-DLOGOS_SDK_INCLUDE=${logos-module-builder.inputs.logos-cpp-sdk}/cpp" ];
+          doCheck = true;
+          checkPhase = "QT_QPA_PLATFORM=offscreen ./backend_test";
+          installPhase = "touch $out";
+        };
+    in
+    # x86_64-windows is a cross target: no probe, runner or check there.
+    module // {
+      packages = builtins.mapAttrs (system: packages:
+        if system == "x86_64-windows" then packages
+        else packages // { intent-probe = probe.packages.${system}.install; }) module.packages;
+      apps = builtins.mapAttrs (system: apps:
+        if system == "x86_64-windows" || !(apps ? ui-tests) then apps else withProbe system apps)
+        module.apps;
+      checks = builtins.mapAttrs (system: checks:
+        if system == "x86_64-windows" then checks else checks // {
+          intent-provider = intentProvider system;
+          deposit-requests = unitTest system "deposit-requests" ./tests/deposit_requests_test.cpp [ ./src/deposit_requests.cpp ];
+          deposit-target = unitTest system "deposit-target" ./tests/deposit_target_test.cpp [ ];
+          intent-replies = unitTest system "intent-replies" ./tests/intent_replies_test.cpp [ ];
+          backend = backendTest system;
+        })
+        module.checks;
     };
 }

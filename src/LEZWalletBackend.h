@@ -1,6 +1,8 @@
 #ifndef LEZ_WALLET_BACKEND_H
 #define LEZ_WALLET_BACKEND_H
 
+#include <QHash>
+#include <QJsonObject>
 #include <QObject>
 #include <QTimer>
 #include <QString>
@@ -12,6 +14,7 @@
 #include "explorer/ExplorerService.h"
 #include "LEZWalletAccountModel.h"
 #include "network_presets.h"
+#include "lez_intents.h"
 
 class LogosAPI;
 struct LogosModules;
@@ -34,8 +37,12 @@ public:
     // modules() is live from here: reads the network presets, opens the wallet if one is saved,
     // starts the Explorer.
     void onContextReady() override;
-    // The app is closing: nothing new starts, and the Explorer stops the follower it started.
-    LogosShutdown aboutToUnload() override;
+
+    /// intents_module's delivery, through the generated glue, which takes it from intents_module
+    /// only: lez.choose_deposit_account, which waits for the person (depositRequest). LezIntents
+    /// keeps it.
+    QString deliver(const QString& dispatch, const QString& intent, const QString& paramsJson,
+                    const QString& requester);
 
     LEZWalletAccountModel* accountModel() const { return m_accountModel; }
     LEZAccountFilterModel* filteredAccountModel() const { return m_filteredAccountModel; }
@@ -74,6 +81,20 @@ public slots:
     void explorerLoadMoreBlocks() override;
     void explorerLoadPage(QString key, QString type, QString param) override;
     void explorerSearch(int ticket, QString query) override;
+
+    // Intents, through intents_module.
+    QString presentDepositRequest(QString request) override;
+    QString answerDepositRequest(QString request, QString accountIdHex) override;
+    void declineDepositRequest(QString request) override;
+    void askBridge(QString accountIdHex, QString label) override;
+    void askReceiveAddress() override;
+    void askOpenBlockchainApp() override;
+
+protected:
+    // The app is closing: polls stop, the Explorer stops the follower it started, the deposit
+    // request waiting is answered cancelled, and the asks withdrawn. Done once every answer and
+    // withdrawal has settled (LezIntents::close()).
+    LogosShutdown aboutToUnload() override;
 
 private slots:
     void syncNextChunk();
@@ -131,6 +152,16 @@ private:
     // metadata.json's lez_networks (loadNetworkPresets()).
     NetworkPresets m_presets;
     bool m_explorerShutDown = false;
+
+    // ---- intents ----
+    LezIntents* m_intents = nullptr;
+    // A public account of this wallet: its deposit target, {account_id, account_id_hex,
+    // key_commitment_hex, deposit_code, channel_id, sequencer?}. Empty when it isn't one, its key
+    // couldn't be read, or the network has no deposit channel.
+    QJsonObject depositTargetOf(const QString& accountIdHex);
+    // Each public account's key commitment, as read for the view: an ask from a click doesn't
+    // wait on lez_core, which a proof can keep busy for minutes. An account's key never changes.
+    QHash<QString, QString> m_commitments;
 };
 
 #endif // LEZ_WALLET_BACKEND_H

@@ -20,6 +20,12 @@ logos_module(
         src/LEZWalletAccountModel.cpp
         src/LEZAccountFilterModel.h
         src/LEZAccountFilterModel.cpp
+        src/lez_intents.h
+        src/lez_intents.cpp
+        src/deposit_requests.h
+        src/deposit_requests.cpp
+        src/deposit_target.h
+        src/intent_replies.h
         src/explorer/ExplorerService.h
         src/explorer/ExplorerService.cpp
         src/explorer/sync_status.h

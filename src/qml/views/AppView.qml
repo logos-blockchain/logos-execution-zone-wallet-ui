@@ -54,6 +54,8 @@ Item {
     // How the last L1 → LEZ bridge request went, in words ("" for none yet).
     property string bridgeInNote: ""
     property bool bridgeInNoteIsError: false
+    // The Blockchain app's answer to LEZ → L1's Choose in Blockchain app.
+    property var receiveAddressAnswer: null
     // The Explorer's block in Settings: see SettingsView.
     property string explorerIndexerUrl: ""
     // The LEZ channel the Explorer follows, from the wallet's network (set by the top view).
@@ -79,6 +81,7 @@ Item {
     // Open the Blockchain app's Bridge with this public account as the recipient.
     // label: the account's name, which the Blockchain app shows as the recipient.
     signal bridgeInRequested(string accountIdHex, string label)
+    signal receiveAddressRequested()
     // Open a sent transaction, or a public account, in the Explorer tab.
     signal viewTxInExplorerRequested(string txHash)
     signal viewAccountInExplorerRequested(string accountIdBase58)
@@ -225,6 +228,8 @@ Item {
                     onBridgeWithdrawRequested: (fromId, pk, amount) => root.bridgeWithdrawRequested(fromId, pk, amount)
                     onAccountInfoWanted: accountIdHex => root.accountInfoWanted(accountIdHex)
                     onBridgeInRequested: (accountIdHex, label) => root.bridgeInRequested(accountIdHex, label)
+                    receiveAddressAnswer: root.receiveAddressAnswer
+                    onReceiveAddressRequested: root.receiveAddressRequested()
                 }
                 TransferResult {
                     Layout.fillWidth: true

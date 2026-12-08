@@ -1,6 +1,5 @@
-// The LEZ app's own flows, driven through its views: the deposit channel and the
-// deposit intent, Settings, the Send form's From pick and fee retry, account creation
-// and the account page. Run with `nix run .#ui-tests`.
+// The LEZ app's own flows, driven through its views: the deposit channel, Settings, the Send
+// form's From pick and fee retry, account creation and the account page. Run with `nix run .#ui-tests`.
 //
 // The run opens a wallet on a sequencer nothing answers at (127.0.0.1:3999): it is a
 // "custom" network, so it has no deposit channel until one is set, and every chain call
@@ -16,7 +15,6 @@ const { test, run } = await import(resolve(root, "test-framework/framework.mjs")
 
 const SEQUENCER = "http://127.0.0.1:3999";
 const CHANNEL = "01".repeat(32);
-const COMMITMENT = "ab".repeat(32);
 
 // Evaluated in the context of the object found, so that file's ids resolve. The top
 // view sets no objectName: it is found by a property only it has (tabKeys).
@@ -100,19 +98,15 @@ test("networks: a custom sequencer has no deposit channel, and sync says why in 
   if (!words.includes(`Can't reach the sequencer at ${SEQUENCER}`)) throw new Error(`sync problem: ${words}`);
 });
 
-test("bridge: without a channel there is no deposit target, and the deposit intent is refused", async (app) => {
+// The deposit intent's refusal without a channel, and what blockchain.bridge carries once one is
+// set, are asked through intents_module: tests/intents.mjs.
+test("bridge: without a channel there is no deposit target", async (app) => {
   await walletOpen(app);
   const account = await firstPublicAccount(app);
-  expectEqual(await onView(app, `root.depositTargetOf("${account}", "${COMMITMENT}") === null`), true, "no deposit target");
-  const r = JSON.parse(await onView(app, `(function () {
-      receiveDeposit.receive("ui-test-refuse", "Test App")
-      return JSON.stringify({ pending: receiveDeposit.requestId, dialog: receiveDepositDialog.opened,
-                              notice: d.noticeMessage })
-  })()`));
-  expectEqual(r.pending, "", "the request left waiting");
-  expectEqual(r.dialog, false, "the account dialog");
-  if (!/Test App asked for an account to deposit into, but no deposit channel is set for Custom/.test(r.notice))
-    throw new Error(`no refusal shown: ${r.notice}`);
+  await onView(app, `(function () { bridgeIn.request("${account}", "Savings"); return true })()`);
+  await until(app, "the no-target note", async () =>
+    /Couldn't read this account's key or the deposit channel yet/.test(await onView(app, "bridgeIn.note")), 10000);
+  expectEqual(await onView(app, "bridgeIn.noteIsError"), true, "the note is an error");
 });
 
 test("settings: a malformed channel can't be saved; a valid one is kept and used", async (app) => {
@@ -130,20 +124,6 @@ test("settings: a malformed channel can't be saved; a valid one is kept and used
   await onNamed(app, "lezSettingsChannelField", `channelField.text = "${"ab".repeat(32)}"`);
   expectEqual(await onNamed(app, "lezSettingsChannelSaved", "visible"), false, "Saved after editing again");
   await onNamed(app, "lezSettingsChannelField", `channelField.text = "${CHANNEL}"`);
-});
-
-test("bridge: with a channel, blockchain.bridge carries it and the account's name", async (app) => {
-  await walletOpen(app);
-  await until(app, "the channel from Settings", async () => (await onView(app, "root.backend.depositChannelId")) === CHANNEL);
-  const account = await firstPublicAccount(app);
-  const t = JSON.parse(await onView(app, `(function () {
-      accountInfoStore.put("${account}", { commitment: "${COMMITMENT}" })
-      return JSON.stringify(bridgeIn.targetFor("${account}", "Savings"))
-  })()`));
-  expectEqual(t.channel_id, CHANNEL, "the channel");
-  expectEqual(t.label, "Savings", "the label");
-  expectEqual(t.account_id_hex, account, "the account");
-  expectEqual(t.deposit_code, await onView(app, `deposit.code("${COMMITMENT}")`), "the deposit code");
 });
 
 test("send: a failed fee estimate is tried again on the refresh timer", async (app) => {

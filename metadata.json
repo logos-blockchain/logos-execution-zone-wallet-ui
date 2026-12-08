@@ -13,6 +13,9 @@
   "codegen": { "rep": "src/LEZWalletBackend.rep", "backend_class": "LEZWalletBackend", "backend_header": "LEZWalletBackend.h" },
   "dependencies": [{"name": "lez_core", "version": ">=0.8.0"}],
   "optional_dependencies": [{"name": "blockchain_module", "version": ">=0.4.0"}],
+  "interface_dependencies": [
+    { "name": "intents", "file": "contracts/intents.lidl", "input": "logos-intents-module" }
+  ],
   "lez_networks": {
     "testnet": {
       "sequencer": "https://testnet.lez.logos.co",

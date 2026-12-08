@@ -9,28 +9,28 @@ intro: |
   that a deposit from the Logos Blockchain lands in an account the user picked,
   without the Blockchain app handling keys or building the deposit code itself.
 
-  The standalone app has no second app to send the request, so each case hands
-  the request to the wallet's request handler (`receiveDepositRequests.receive`)
-  directly, exactly as Basecamp does when it delivers one. What is checked is the
-  wallet's side of the contract:
+  The request goes the way a real one does: a second app beside the wallet, the
+  repository's intent probe (`tests/fixtures/intent-probe`), asks from its backend
+  through `intents_module`; Basecamp's chooser offers the LEZ wallet; the wallet's
+  backend (`lez_wallet_ui_backend`) takes the request and the view shows it. What is
+  checked is the wallet's side of the contract:
 
-  1. **Pick**: the user chooses a public account and the request is answered.
+  1. **Pick**: the user chooses a public account and the request is answered with
+     it and its deposit code.
   2. **Cancel**: closing the dialog answers "cancelled".
-  3. **A newer request replaces an older one**: one request at a time, and the
-     dialog names the app it now answers, so the account picked for one app can
-     never go to another.
-  4. **An expired request**: Basecamp stops waiting 10 minutes after handing a
-     request over; the wallet drops it too instead of asking the user to answer
-     nobody.
+
+  One request at a time (a newer one takes the dialog, and the older is told
+  "cancelled") and dropping a request `intents_module` has given up on are checked
+  by the backend's own tests (`nix build .#checks.<system>.backend`).
 
   The Bridge tab's **L1 → LEZ** side shows the same deposit code, and the channel
   this release ships for the testnet (`metadata.json`'s `lez_networks.testnet`).
 
-what_you_build: "The LEZ wallet UI standalone app, launched headless on an isolated profile, with a new wallet, driven through the Receive a deposit dialog and the Bridge tab's L1 → LEZ side."
+what_you_build: "The LEZ wallet UI standalone app with the intent probe beside it, launched headless on an isolated profile, with a new wallet, driven through the Receive a deposit dialog and the Bridge tab's L1 → LEZ side."
 
 what_you_learn:
-  - What the wallet answers to lez.choose_deposit_account, and when it answers nothing
-  - Why a newer request takes over the open dialog instead of queueing behind it
+  - What the wallet answers to lez.choose_deposit_account, through intents_module
+  - Who asks: the asking app's backend, shown under its app's name
   - Why the deposit channel comes from the release, not from the sequencer
 
 prerequisites:
@@ -51,6 +51,17 @@ sections:
         run: "nix build 'github:logos-co/logos-qt-mcp' -o result-mcp"
         check_file: "result-mcp"
 
+  - title: "Build the intent probe"
+    step: true
+    text: |
+      The probe is a small app whose backend asks for `lez.choose_deposit_account`
+      through `intents_module` and shows what came back. It is a test fixture,
+      never shipped.
+    steps:
+      - title: "Build the probe"
+        run: "nix build 'github:logos-blockchain/logos-execution-zone-wallet-ui{release}#intent-probe' --no-write-lock-file -o result-probe"
+        check_file: "result-probe"
+
   - title: "Isolate the run from your real wallet data"
     step: true
     text: |
@@ -66,11 +77,13 @@ sections:
     text: |
       A fresh profile, the create route with the testnet preset, and the
       recovery phrase acknowledged. A new wallet starts with a public account,
-      which is what a deposit needs.
+      which is what a deposit needs. The probe opens beside the wallet, and
+      `--intents-attention immediate` (developer builds only) opens its requests
+      without waiting for a click in its screen.
     steps:
       - title: "Launch on a clean profile and create a wallet"
         ui_test:
-          launch: "XDG_CONFIG_HOME=$PWD/lez-home/config XDG_DATA_HOME=$PWD/lez-home/data nix run github:logos-blockchain/logos-execution-zone-wallet-ui{release} --no-write-lock-file -- --height 1400 --user-dir $PWD/lez-home/data/basecamp"
+          launch: "XDG_CONFIG_HOME=$PWD/lez-home/config XDG_DATA_HOME=$PWD/lez-home/data nix run github:logos-blockchain/logos-execution-zone-wallet-ui{release} --no-write-lock-file -- --height 1400 --user-dir $PWD/lez-home/data/basecamp --module $PWD/result-probe --intents-attention immediate"
           qt_mcp: "result-mcp"
           build_timeout: 2400
           launch_timeout: 2400
@@ -140,30 +153,42 @@ sections:
               ms: 3000
 
             # ── Pick ──
-            - name: "A Blockchain app asks where its deposit should land"
+            - name: "The probe asks where its deposit should land"
               action: call_method
               find_by: "objectName"
-              find_value: "receiveDepositRequests"
-              method: "receive"
-              args: ["doctest-pick", "Blockchain"]
+              find_value: "probe.root"
+              method: "ask"
+              args: ["lez.choose_deposit_account", "{}"]
+            - name: "Basecamp offers the LEZ wallet"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "intentChooserDialog"
+              property: "visible"
+              value: true
+              timeout: 20000
+              screenshot: "receive-deposit-chooser.png"
+            - name: "Open it"
+              action: click_object
+              find_by: "objectName"
+              find_value: "intentChooserConfirm"
             - name: "The wallet asks the user, naming the app"
               action: wait_for
               texts:
                 - "Receive a deposit"
-                - "Blockchain wants to send tokens from the Logos Blockchain into LEZ. Choose the account that receives them."
-              timeout: 15000
+                - "lez_intent_probe wants to send tokens from the Logos Blockchain into LEZ. Choose the account that receives them."
+              timeout: 20000
               screenshot: "receive-deposit-dialog.png"
+              text: |
+                The request came from the probe's backend, `lez_intent_probe_backend`;
+                the dialog names its app, as Basecamp shows a backend as its app.
             - name: "Use the account shown"
               action: click_object
               find_by: "objectName"
               find_value: "receiveDepositConfirm"
-            - name: "The request is answered and nothing is left waiting"
-              action: expect_property
-              find_by: "objectName"
-              find_value: "receiveDepositRequests"
-              property: "requestId"
-              value: ""
-              timeout: 15000
+            - name: "The probe gets the account"
+              action: wait_for
+              texts: ["Outcome: ok"]
+              timeout: 20000
               text: |
                 The answer carries the account, its deposit code (base58 of
                 01 00 00 + the account's key commitment) and the channel. On a
@@ -172,101 +197,54 @@ sections:
             - name: "and the answer names the testnet's channel from metadata.json"
               action: expect_property
               find_by: "objectName"
-              find_value: "receiveDepositRequests"
+              find_value: "probe.root"
               property: "answeredChannel"
               value: "0404040404040404040404040404040404040404040404040404040404040404"
+            - name: "and nothing is left waiting"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositPrompt"
+              property: "shown"
+              value: ""
+              timeout: 15000
 
             # ── Cancel ──
-            - name: "Another request"
+            - name: "The probe asks again"
               action: call_method
               find_by: "objectName"
-              find_value: "receiveDepositRequests"
-              method: "receive"
-              args: ["doctest-cancel", "Blockchain"]
+              find_value: "probe.root"
+              method: "ask"
+              args: ["lez.choose_deposit_account", "{}"]
+            - name: "Basecamp offers the LEZ wallet again"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "intentChooserDialog"
+              property: "visible"
+              value: true
+              timeout: 20000
+            - name: "Open it"
+              action: click_object
+              find_by: "objectName"
+              find_value: "intentChooserConfirm"
             - name: "Let the dialog open"
-              action: sleep
-              ms: 1500
+              action: wait_for
+              texts: ["Receive a deposit"]
+              timeout: 20000
             - name: "Cancel it"
               action: click_object
               find_by: "objectName"
               find_value: "receiveDepositCancel"
             - name: "Cancelling answers the request too"
+              action: wait_for
+              texts: ["Outcome: error: cancelled"]
+              timeout: 20000
+            - name: "and nothing is left waiting"
               action: expect_property
               find_by: "objectName"
-              find_value: "receiveDepositRequests"
-              property: "requestId"
+              find_value: "depositPrompt"
+              property: "shown"
               value: ""
               timeout: 5000
-
-            # ── A newer request replaces an older one ──
-            - name: "App A asks"
-              action: call_method
-              find_by: "objectName"
-              find_value: "receiveDepositRequests"
-              method: "receive"
-              args: ["doctest-a", "App A"]
-            - name: "Let the dialog open"
-              action: sleep
-              ms: 1500
-            - name: "App B asks while App A's dialog is open"
-              action: call_method
-              find_by: "objectName"
-              find_value: "receiveDepositRequests"
-              method: "receive"
-              args: ["doctest-b", "App B"]
-            - name: "The request on screen is App B's"
-              action: expect_property
-              find_by: "objectName"
-              find_value: "receiveDepositRequests"
-              property: "requestId"
-              value: "doctest-b"
-              text: |
-                App A is told "cancelled". One request at a time: a second
-                dialog behind the first would leave the user answering an app
-                they can no longer see.
-            - name: "and the dialog names App B, so the pick goes to the app it says"
-              action: expect_texts
-              texts: ["App B wants to send tokens from the Logos Blockchain into LEZ. Choose the account that receives them."]
-              screenshot: "receive-deposit-replaced.png"
-            - name: "Close it"
-              action: click_object
-              find_by: "objectName"
-              find_value: "receiveDepositCancel"
-            - name: "Let the dialog close"
-              action: sleep
-              ms: 1000
-
-            # ── An expired request ──
-            - name: "Shorten the deadline for the test (Basecamp's is 10 minutes)"
-              action: set_property
-              find_by: "objectName"
-              find_value: "receiveDepositRequests"
-              property: "deadlineMs"
-              value: 2000
-            - name: "A request arrives"
-              action: call_method
-              find_by: "objectName"
-              find_value: "receiveDepositRequests"
-              method: "receive"
-              args: ["doctest-expire", "Slow App"]
-            - name: "Wait past the deadline"
-              action: sleep
-              ms: 3500
-            - name: "The request is dropped"
-              action: expect_property
-              find_by: "objectName"
-              find_value: "receiveDepositRequests"
-              property: "requestId"
-              value: ""
-            - name: "and its dialog is gone"
-              action: expect_property
-              find_by: "objectName"
-              find_value: "receiveDepositDialog"
-              property: "visible"
-              value: false
-              text: |
-                Basecamp has already told the requester the request timed out,
-                so the wallet doesn't answer it: it just stops asking.
 
             # ── The Bridge tab's L1 → LEZ side ──
             - name: "Open the Bridge tab"

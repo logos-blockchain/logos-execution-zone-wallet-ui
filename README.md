@@ -93,6 +93,42 @@ logos-execution-zone-wallet-ui/
         └── ExecutionZoneWalletView.qml  # QML frontend (+ sub-views)
 ```
 
+## Intents
+
+The app asks and answers other apps through `intents_module`, from its backend
+(`lez_wallet_ui_backend`); its view never uses Basecamp's QML intent path.
+
+**Provides `lez.choose_deposit_account`.** Another app (the Blockchain app's Bridge)
+asks where a deposit from the Logos Blockchain should land. The request waits until the
+wallet is open and the app shown, then the person picks one of the wallet's public accounts
+in the *Receive a deposit* dialog. One request at a time: a newer one takes the dialog and
+the older is answered `cancelled`. A requester gets back:
+
+- `ok` with `{account_id (base58), account_id_hex, key_commitment_hex, deposit_code,
+  channel_id, sequencer?}`: `deposit_code` is base58 of `01 00 00` + the account's key
+  commitment (LEZ's `DepositMetadata`); `channel_id` is the wallet's network's deposit
+  channel: the one this release ships for a preset (`metadata.json`'s `lez_networks`), or
+  the one set in Settings for Local and Custom;
+- `failed` when the network has no deposit channel: a deposit without one goes
+  wherever the Blockchain app's own channel points, which on any network but its own never
+  arrives here. The app says where to set it. (`unavailable` is intents_module's own: it
+  means nothing provides the intent, and a provider's is turned into `failed`);
+- `cancelled` when the person closes the dialog, a newer request replaces it, or the app
+  closes. A request intents_module gives up on (after 10 minutes) is dropped unanswered.
+
+**Asks**, each from the person's click:
+
+- `blockchain.bridge` (Bridge → L1 → LEZ): the same object as above, as params, with the
+  account's name as `label`, so the Blockchain app opens its Bridge with this account as
+  the recipient. Not asked while the network has no deposit channel;
+- `blockchain.receive_address` (Bridge → LEZ → L1, *Choose in Blockchain app*): the answer
+  is used only when `address` is 64 hex characters;
+- `basecamp.apps.launch` with `{app: "blockchain_ui"}` (the Explorer's node-offline help).
+
+Release together with the Blockchain app's version that asks and answers through its
+backend too: a provider that only answers on the QML path no longer hears this app, and
+the other way round.
+
 ## Configuration
 
 Config path and storage path are persisted via QSettings (`Logos`, `ExecutionZoneWalletUI`). On first run, if opening the wallet fails, the onboarding screen is shown to create a new wallet.
