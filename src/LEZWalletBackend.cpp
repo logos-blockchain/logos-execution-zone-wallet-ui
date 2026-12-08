@@ -36,19 +36,10 @@ constexpr int BALANCE_RETRY_MS = 3000;
     const char CONFIG_PATH_KEY[] = "configPath";
     const char STORAGE_PATH_KEY[] = "storagePath";
     const char LEZ_MODULE[] = "lez_core";
-    // The presets from metadata.json's lez_networks (CMakeLists.txt passes them in). Devnet is
-    // the developers' pre-release network; users get testnet by default.
-    const char TESTNET_URL[] = LEZ_TESTNET_SEQUENCER;
-    const char TESTNET_CHANNEL_ID[] = LEZ_TESTNET_CHANNEL_ID;
-    const char DEVNET_URL[] = LEZ_DEVNET_SEQUENCER;
-    const char DEVNET_CHANNEL_ID[] = LEZ_DEVNET_CHANNEL_ID;
+    // The presets, testnet and devnet, come from metadata.json's lez_networks
+    // (loadNetworkPresets()). Devnet is the developers' pre-release network; users get testnet by
+    // default.
     const char LOCALHOST_URL[] = "http://127.0.0.1:3040";
-    // The network's indexer the Explorer reads from, from metadata.json; "" when it has none
-    // (then the Explorer follows the network's channel through the local Blockchain node).
-    const char TESTNET_INDEXER[] = LEZ_TESTNET_INDEXER;
-    const char DEVNET_INDEXER[] = LEZ_DEVNET_INDEXER;
-    const char TESTNET_CHAIN_ID[] = LEZ_TESTNET_CHAIN_ID;
-    const char DEVNET_CHAIN_ID[] = LEZ_DEVNET_CHAIN_ID;
     // The sequencer of the wallet last opened: the Explorer reads that network until a wallet
     // says otherwise.
     const char LAST_SEQUENCER_KEY[] = "lastSequencer";
@@ -178,13 +169,11 @@ constexpr int BALANCE_RETRY_MS = 3000;
     QString createSucceeded(const QString& words) { return createResult(true, QStringLiteral("mnemonic"), words); }
 }
 
-LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
+LEZWalletBackend::LEZWalletBackend(QObject* parent)
     : LEZWalletBackendSimpleSource(parent),
       m_accountModel(new LEZWalletAccountModel(this)),
       m_filteredAccountModel(new LEZAccountFilterModel(this)),
-      m_privateAccountModel(new LEZAccountFilterModel(this)),
-      m_logosAPI(logosAPI ? logosAPI : new LogosAPI("lez_wallet_ui", this)),
-      m_logos(new LogosModules(m_logosAPI))
+      m_privateAccountModel(new LEZAccountFilterModel(this))
 {
     // Feed the transfer/withdraw "from"/"to" account-picker combo boxes.
     m_filteredAccountModel->setSourceModel(m_accountModel);
@@ -195,11 +184,11 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     setIsWalletOpen(false);
     setLastSyncedBlock(0);
     setCurrentBlockHeight(0);
-    setTestnetUrl(QString::fromLatin1(TESTNET_URL));
+    setTestnetUrl(QString());
     setNetworkKey(QString());
     setDepositChannelId(QString());
     setLocalhostUrl(QString::fromLatin1(LOCALHOST_URL));
-    setDevnetUrl(QString::fromLatin1(DEVNET_URL));
+    setDevnetUrl(QString());
     setSyncProblem(SYNC_OK);
 
     // Load persisted config/storage paths.
@@ -211,23 +200,17 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     // wallet folder: a lost setting must not hide a wallet that is still on disk.
     setNeedsPassword(false);
     setIsStartupResolved(false);
-    QTimer::singleShot(0, this, [this]() { resolveStartup(0); });
 
     // The Explorer tab: works with no wallet open; owns the read-only follower. It reads the
     // network of the wallet last used (testnet before any), and follows the open wallet's once
-    // one is open (refreshSequencerAddr): never a network the wallet isn't on.
-    m_explorer = new ExplorerService(m_logos, this);
+    // one is open (refreshSequencerAddr): never a network the wallet isn't on. It reaches
+    // lez_core once the context is ready.
+    m_explorer = new ExplorerService(nullptr, this);
     connect(m_explorer, &ExplorerService::stateChanged, this, &LEZWalletBackend::forwardExplorerState);
     connect(m_explorer, &ExplorerService::pageLoaded, this, &LEZWalletBackend::explorerPageLoaded);
     connect(m_explorer, &ExplorerService::searchAnswered, this, &LEZWalletBackend::explorerSearchAnswered);
     connect(m_explorer, &ExplorerService::settingsAnswered, this, &LEZWalletBackend::explorerSettingsAnswered);
     forwardExplorerState();
-    QTimer::singleShot(0, this, [this]() {
-        m_explorer->start();
-        const QString last = QSettings(SETTINGS_ORG, SETTINGS_APP).value(LAST_SEQUENCER_KEY).toString();
-        if (m_explorer->networkKey().isEmpty())
-            m_explorer->setNetwork(explorerNetworkFor(last.isEmpty() ? QString::fromLatin1(TESTNET_URL) : last));
-    });
 
     // On quit: stop polling first, so no tick runs against a lez_core that is shutting down
     // (and holds the window behind the IPC timeout), then save. The host may not call
@@ -245,10 +228,77 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
 LEZWalletBackend::~LEZWalletBackend()
 {
     saveWallet();
-    // The app's window closed: lez_core stays up, so stop the follower this app started rather
-    // than leave it syncing for nobody. Before m_logos goes, as the call goes through it.
-    m_explorer->shutdown();
-    delete m_logos;
+}
+
+void LEZWalletBackend::onContextReady()
+{
+    m_logos = &modules();
+    m_logosAPI = modules().api;
+    loadNetworkPresets();
+    m_explorer->attach(m_logos, QString::fromStdString(instancePersistencePath()), m_presets.testnet.channelId);
+    forwardExplorerState();
+
+    // The context arrives synchronously, before the module is published to the view. Any
+    // blocking call here (open, list_accounts, block-height queries) would hold that up, so
+    // the startup and the Explorer start on the next turn of the event loop.
+    QTimer::singleShot(0, this, [this]() { resolveStartup(0); });
+    QTimer::singleShot(0, this, [this]() {
+        m_explorer->start();
+        const QString last = QSettings(SETTINGS_ORG, SETTINGS_APP).value(LAST_SEQUENCER_KEY).toString();
+        if (m_explorer->networkKey().isEmpty())
+            m_explorer->setNetwork(explorerNetworkFor(last.isEmpty() ? m_presets.testnet.sequencer : last));
+    });
+}
+
+// The app is closing (its last view went): lez_core stays up, so stop the follower this app
+// started rather than leave it syncing for nobody (lez-explorer-ui#46), and stop polling.
+LogosShutdown LEZWalletBackend::aboutToUnload()
+{
+    if (m_pollTimer)
+        m_pollTimer->stop();
+    if (m_balanceRetry)
+        m_balanceRetry->stop();
+    saveWallet();
+    if (m_logos && !m_explorerShutDown) {
+        m_explorerShutDown = true;
+        m_explorer->shutdown();
+    }
+    return LogosShutdown::Synchronous;
+}
+
+// metadata.json's lez_networks, from this module's own metadata.json (the builder copies it
+// there). A preset that is missing or malformed is logged: a network without a sequencer isn't
+// offered, and one without a valid channel names none, as nothing about a deposit is guessed.
+void LEZWalletBackend::loadNetworkPresets()
+{
+    const QString dir = QString::fromStdString(modulePath());
+    const QString path = dir.isEmpty() ? QString() : QDir(dir).filePath(QStringLiteral("metadata.json"));
+    QFile f(path);
+    if (path.isEmpty() || !f.open(QIODevice::ReadOnly)) {
+        qWarning() << "LEZWalletBackend: could not read the module's metadata.json" << path
+                   << "- no network presets and no deposit channel.";
+        return;
+    }
+    QStringList problems;
+    m_presets = readNetworkPresets(QJsonDocument::fromJson(f.readAll()).object(), problems);
+    for (const QString& problem : problems)
+        qWarning().noquote() << "LEZWalletBackend:" << path << problem;
+    qInfo().noquote() << "LEZWalletBackend: lez_networks read from" << path
+                      << "- testnet" << m_presets.testnet.sequencer << "channel" << m_presets.testnet.channelId
+                      << "- devnet" << m_presets.devnet.sequencer << "channel" << m_presets.devnet.channelId;
+    setTestnetUrl(m_presets.testnet.sequencer);
+    setDevnetUrl(m_presets.devnet.sequencer);
+}
+
+QString LEZWalletBackend::presetKeyFor(const QString& bareAddr) const
+{
+    if (bareAddr.isEmpty())
+        return QString();
+    if (!m_presets.testnet.sequencer.isEmpty() && bareAddr == bareUrl(m_presets.testnet.sequencer))
+        return QStringLiteral("testnet");
+    if (!m_presets.devnet.sequencer.isEmpty() && bareAddr == bareUrl(m_presets.devnet.sequencer))
+        return QStringLiteral("devnet");
+    return QString();
 }
 
 void LEZWalletBackend::saveWallet()
@@ -492,16 +542,14 @@ void LEZWalletBackend::refreshSequencerAddr()
     // The network is the preset whose sequencer this is; the deposit channel is that preset's.
     // Any other sequencer's channel isn't guessed: "" means unknown.
     const QString a = bareUrl(addr);
-    QString key;
+    QString key = presetKeyFor(a);
     QString channel;
     if (a.isEmpty()) {
         key = QString();
-    } else if (a == bareUrl(QString::fromLatin1(TESTNET_URL))) {
-        key = QStringLiteral("testnet");
-        channel = QString::fromLatin1(TESTNET_CHANNEL_ID);
-    } else if (a == bareUrl(QString::fromLatin1(DEVNET_URL))) {
-        key = QStringLiteral("devnet");
-        channel = QString::fromLatin1(DEVNET_CHANNEL_ID);
+    } else if (key == QLatin1String("testnet")) {
+        channel = m_presets.testnet.channelId;
+    } else if (key == QLatin1String("devnet")) {
+        channel = m_presets.devnet.channelId;
     } else {
         // Not a preset: the channel the person set for this sequencer, if any.
         key = a == bareUrl(QString::fromLatin1(LOCALHOST_URL)) ? QStringLiteral("local")
@@ -530,16 +578,13 @@ ExplorerService::Network LEZWalletBackend::explorerNetworkFor(const QString& seq
     ExplorerService::Network n;
     if (a.isEmpty())
         return n;
-    if (a == bareUrl(QString::fromLatin1(TESTNET_URL))) {
-        n.key = QStringLiteral("testnet");
-        n.channelId = QString::fromLatin1(TESTNET_CHANNEL_ID);
-        n.indexerUrl = QString::fromLatin1(TESTNET_INDEXER);
-        n.chainId = QString::fromLatin1(TESTNET_CHAIN_ID);
-    } else if (a == bareUrl(QString::fromLatin1(DEVNET_URL))) {
-        n.key = QStringLiteral("devnet");
-        n.channelId = QString::fromLatin1(DEVNET_CHANNEL_ID);
-        n.indexerUrl = QString::fromLatin1(DEVNET_INDEXER);
-        n.chainId = QString::fromLatin1(DEVNET_CHAIN_ID);
+    const QString preset = presetKeyFor(a);
+    if (!preset.isEmpty()) {
+        const NetworkPreset& p = preset == QLatin1String("testnet") ? m_presets.testnet : m_presets.devnet;
+        n.key = preset;
+        n.channelId = p.channelId;
+        n.indexerUrl = p.indexerUrl;
+        n.chainId = p.chainId;
     } else {
         n.key = a == bareUrl(QString::fromLatin1(LOCALHOST_URL)) ? QStringLiteral("local") : QStringLiteral("custom");
         n.channelId = savedDepositChannel(a);
@@ -829,8 +874,7 @@ QString LEZWalletBackend::createNew(QString password, QString sequencerAddr, QSt
     persistStoragePath(localStoragePath);
     // Only for a sequencer that isn't a preset: a preset's channel ships with the release.
     const QString b = bareUrl(sequencerAddr);
-    if (!channel.isEmpty() && b != bareUrl(QString::fromLatin1(TESTNET_URL))
-        && b != bareUrl(QString::fromLatin1(DEVNET_URL)))
+    if (!channel.isEmpty() && presetKeyFor(b).isEmpty())
         saveDepositChannel(sequencerAddr, channel);
     finishOpeningWallet();
     return createSucceeded(mnemonic);

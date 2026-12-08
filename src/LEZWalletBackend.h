@@ -6,10 +6,12 @@
 #include <QString>
 
 #include "rep_LEZWalletBackend_source.h"
+#include "logos_module_context.h"
 
 #include "LEZAccountFilterModel.h"
 #include "explorer/ExplorerService.h"
 #include "LEZWalletAccountModel.h"
+#include "network_presets.h"
 
 class LogosAPI;
 struct LogosModules;
@@ -17,15 +19,23 @@ struct LogosModules;
 // Source-side implementation of the LEZWalletBackend .rep interface.
 // Inheriting from LEZWalletBackendSimpleSource gives us the generated PROPs
 // and SLOTs from LEZWalletBackend.rep — all the simple ones flow over QtRO.
-class LEZWalletBackend : public LEZWalletBackendSimpleSource {
+// It runs as the core module lez_wallet_ui_backend ("backend": "module").
+class LEZWalletBackend : public LEZWalletBackendSimpleSource,
+                         public LogosModuleContext {
     Q_OBJECT
     Q_PROPERTY(LEZWalletAccountModel* accountModel READ accountModel CONSTANT)
     Q_PROPERTY(LEZAccountFilterModel* filteredAccountModel READ filteredAccountModel CONSTANT)
     Q_PROPERTY(LEZAccountFilterModel* privateAccountModel READ privateAccountModel CONSTANT)
 
 public:
-    explicit LEZWalletBackend(LogosAPI* logosAPI = nullptr, QObject* parent = nullptr);
+    explicit LEZWalletBackend(QObject* parent = nullptr);
     ~LEZWalletBackend() override;
+
+    // modules() is live from here: reads the network presets, opens the wallet if one is saved,
+    // starts the Explorer.
+    void onContextReady() override;
+    // The app is closing: nothing new starts, and the Explorer stops the follower it started.
+    LogosShutdown aboutToUnload() override;
 
     LEZWalletAccountModel* accountModel() const { return m_accountModel; }
     LEZAccountFilterModel* filteredAccountModel() const { return m_filteredAccountModel; }
@@ -90,6 +100,9 @@ private:
 
     void updateBalances();
     void refreshSequencerAddr();
+    void loadNetworkPresets();
+    // "testnet" or "devnet" when `bareAddr` is that preset's sequencer, else "".
+    QString presetKeyFor(const QString& bareAddr) const;
     // The channel the person set for a sequencer that isn't a preset, "" if none.
     QString savedDepositChannel(const QString& sequencerAddr) const;
     ExplorerService::Network explorerNetworkFor(const QString& sequencerAddr) const;
@@ -110,8 +123,14 @@ private:
     LEZAccountFilterModel* m_filteredAccountModel;
     LEZAccountFilterModel* m_privateAccountModel;
 
-    LogosAPI* m_logosAPI;
-    LogosModules* m_logos;
+    // modules() and its LogosAPI, once the context is ready. The raw calls
+    // (unbounded proofs) go through that same LogosAPI.
+    LogosAPI* m_logosAPI = nullptr;
+    LogosModules* m_logos = nullptr;
+
+    // metadata.json's lez_networks (loadNetworkPresets()).
+    NetworkPresets m_presets;
+    bool m_explorerShutDown = false;
 };
 
 #endif // LEZ_WALLET_BACKEND_H

@@ -31,7 +31,7 @@ nix run --override-input lez_wallet_module path:../logos-execution-zone-module \
         --override-input logos-module-builder path:../logos-module-builder
 ```
 
-The standalone app starts Logos Core, loads `capability_module` and the `lez_wallet_module` core plugin (flake input name must match `metadata.json` `dependencies`), then launches the QML UI via an isolated `ui-host` process.
+`nix run` starts Basecamp with this app: the `lez_core` core module (flake input name must match `metadata.json` `dependencies`), the app's backend as the core module `lez_wallet_ui_backend`, and the QML view.
 
 #### Building on macOS
 
@@ -86,9 +86,7 @@ logos-execution-zone-wallet-ui/
 ├── CMakeLists.txt                     # logos_module() macro
 └── src/
     ├── LEZWalletBackend.rep           # RemoteObject interface
-    ├── LEZWalletBackend.h/cpp         # Business logic (extends LEZWalletBackendSimpleSource)
-    ├── LEZWalletPlugin.h/cpp          # Thin plugin entry point
-    ├── LEZWalletPluginInterface.h     # Plugin interface marker
+    ├── LEZWalletBackend.h/cpp         # Business logic, run as the core module lez_wallet_ui_backend
     ├── LEZWalletAccountModel.h/cpp    # QAbstractListModel for accounts
     ├── LEZAccountFilterModel.h/cpp    # Proxy model for account filtering
     └── qml/
@@ -105,7 +103,7 @@ Saved config path, storage path, and related UI state come from **QSettings** (o
 
 To fully reset onboarding and drop old paths:
 
-1. **Quit** the app (and any `ui-host` process if you use standalone).
+1. **Quit** the app.
 2. **Remove wallet data** on disk if you no longer need it (your storage directory).
 3. **Clear persisted settings** for this app so QSettings does not immediately repopulate the old paths. Where that store lives is **platform-specific** (Qt native format per OS).
 

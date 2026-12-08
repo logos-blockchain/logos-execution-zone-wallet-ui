@@ -35,19 +35,19 @@ jobs:
       - name: Build module
         run: nix build -L
 
-      # This module ships as a shared library, so the linker accepts undefined
+      # The backend ships as a shared library, so the linker accepts undefined
       # symbols and resolves them when the call is reached -- a declared-but-never
-      # -defined method links clean and then crashes ui-host at runtime. `nix build`
+      # -defined method links clean and then crashes the backend at runtime. `nix build`
       # cannot catch that, so check the artefact itself.
-      - name: Check the plugin has no unresolved symbols of its own
+      - name: Check the backend has no unresolved symbols of its own
         shell: bash
         run: |
           set -euo pipefail
           out="$(nix build --no-link --print-out-paths -L)"
-          plugin="$(find -L "$out" \( -name 'lez_wallet_ui_plugin.so' \
-                                   -o -name 'lez_wallet_ui_plugin.dylib' \) | head -1)"
+          plugin="$(find -L "$out" \( -name 'lez_wallet_ui_backend_plugin.so' \
+                                   -o -name 'lez_wallet_ui_backend_plugin.dylib' \) | head -1)"
           if [ -z "$plugin" ]; then
-            echo "::error::no lez_wallet_ui plugin found under $out"; exit 1
+            echo "::error::no lez_wallet_ui_backend plugin found under $out"; exit 1
           fi
           echo "Checking $plugin"
           undefined="$(nm -uC "$plugin" 2>/dev/null | grep -E 'LEZWallet' || true)"
@@ -57,6 +57,12 @@ jobs:
             exit 1
           fi
           echo "No unresolved LEZWallet* symbols."
+
+      # The Explorer's plain functions and the network presets. The backend reads metadata.json's
+      # lez_networks at run time, so this is what refuses a malformed preset before a release.
+      - name: Unit tests
+        if: runner.os == 'Linux'
+        run: bash tests/run-unit.sh
 
       # QML is copied into the package rather than compiled, so a syntax error or
       # an unresolvable type is invisible to the build and only surfaces when the
