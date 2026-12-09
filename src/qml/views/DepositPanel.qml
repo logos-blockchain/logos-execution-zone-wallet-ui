@@ -6,7 +6,6 @@ import Logos.Controls
 import Logos.Layouts
 
 import "../controls"
-import "../Base58.js" as Base58
 import "../Units.js" as Units
 
 // L1 → LEZ. The bridge is made in the Blockchain app, not here: blockchain.bridge opens it on
@@ -24,8 +23,9 @@ ColumnLayout {
 
     property var publicAccountModel: null
     property string channelId: ""
-    // The wallet's network ("Testnet", "Devnet", ...): the deposit must be made on the Logos
-    // Blockchain that network's LEZ runs on.
+    // The wallet's network: the backend's key ("testnet", "devnet", "local", "custom") and its
+    // name in words. The deposit must be made on the Logos Blockchain that network's LEZ runs on.
+    property string networkKey: ""
     property string networkName: ""
     // Public accounts by account id (hex): { commitment, initialKey, onChain }.
     property var accountInfo: ({})
@@ -44,11 +44,10 @@ ColumnLayout {
 
         readonly property string accountHex: String(accountPicker.currentValue || "")
         readonly property var info: root.accountInfo[d.accountHex] || ({})
-        // The picked account's 32-byte key commitment (64 hex), "" until known.
-        readonly property string commitment: /^[0-9a-f]{64}$/.test(d.info.commitment || "") ? d.info.commitment : ""
-        // What the bridge carries: base58 of 01 00 00 + the commitment.
-        readonly property string metadata: d.commitment.length === 64 ? Base58.encode("010000" + d.commitment) : ""
-        readonly property bool onTestnet: root.networkName === "Testnet"
+        // The picked account's 32-byte key commitment (64 hex), "" until known. The deposit code
+        // is built from it by the top view, the one place that does.
+        readonly property bool keyKnown: /^[0-9a-f]{64}$/.test(d.info.commitment || "")
+        readonly property bool onTestnet: root.networkKey === "testnet"
     }
 
     // One action: its number, what to do, then anything it needs.
@@ -126,7 +125,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     text: qsTr("Bridge in Blockchain app")
                     variant: LogosButton.Variant.Primary
-                    enabled: d.metadata.length > 0 && root.channelId.length > 0
+                    enabled: d.keyKnown && root.channelId.length > 0
                     onClicked: root.bridgeInRequested(d.accountHex)
                 }
                 Hint {
