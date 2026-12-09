@@ -247,11 +247,13 @@ ColumnLayout {
     }
 
     // The destructive one apart at the start, Save last: one row while they fit, stacked
-    // full width on a phone (Save last, where the thumb is).
+    // full width when they don't (Save last, where the thumb is). The settings column is at
+    // most 560 wide, which the row would take for a phone: it stacks only when they don't fit.
     LogosButtonRow {
         objectName: "lezExplorerSettingsActions"
         Layout.fillWidth: true
         Layout.topMargin: Theme.spacing.small
+        stackOnPhone: false
         leftActions: [
             LogosButton {
                 objectName: "lezExplorerDeleteCache"
