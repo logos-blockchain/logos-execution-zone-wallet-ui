@@ -231,9 +231,10 @@ Item {
                         font.pixelSize: Theme.typography.secondaryText
                     }
                     LogosCopyButton {
+                        id: copyAddressButton
                         objectName: "lezAccountPageCopyAddress"
                         value: root.address
-                        LogosToolTip { text: qsTr("Copy address"); visible: parent.hovered; delay: 400 }
+                        LogosToolTip { text: qsTr("Copy address"); visible: copyAddressButton.hovered; delay: 400 }
                     }
                     Item { Layout.fillWidth: true }
                 }
@@ -262,10 +263,11 @@ Item {
                             font.pixelSize: Theme.typography.secondaryText
                         }
                         LogosCopyButton {
+                            id: copyInitialKeyButton
                             objectName: "lezAccountPageCopyInitialKey"
                             visible: d.initialKey.length > 0
                             value: d.initialKey
-                            LogosToolTip { text: qsTr("Copy initial key"); visible: parent.hovered; delay: 400 }
+                            LogosToolTip { text: qsTr("Copy initial key"); visible: copyInitialKeyButton.hovered; delay: 400 }
                         }
                         Item { Layout.fillWidth: true }
                     }
@@ -313,9 +315,10 @@ Item {
                         font.pixelSize: Theme.typography.secondaryText
                     }
                     LogosCopyButton {
+                        id: copyKeysButton
                         objectName: "lezAccountPageCopyKeys"
                         value: root.keysJson
-                        LogosToolTip { text: qsTr("Copy keys"); visible: parent.hovered; delay: 400 }
+                        LogosToolTip { text: qsTr("Copy keys"); visible: copyKeysButton.hovered; delay: 400 }
                     }
                     Item { Layout.fillWidth: true }
                 }

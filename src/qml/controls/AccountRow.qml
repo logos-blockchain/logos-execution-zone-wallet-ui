@@ -78,13 +78,14 @@ Rectangle {
                 // Only an unnamed account: the core adds labels and can't rename or remove one,
                 // so a second save would append a name rather than change it.
                 LogosIconButton {
+                    id: editNameButton
                     objectName: "lezEditNameButton"
                     visible: !root.name
                     flat: true; size: Theme.size.controlXSmall; iconSize: Theme.size.iconSmall
                     iconSource: Qt.resolvedUrl("../icons/edit.svg")
                     iconColor: hovered ? Theme.palette.text : Theme.palette.textTertiary
                     onClicked: root.labelRequested(root.accountId, root.isPublic)
-                    LogosToolTip { text: qsTr("Name this account"); visible: parent.hovered; delay: 400 }
+                    LogosToolTip { text: qsTr("Name this account"); visible: editNameButton.hovered; delay: 400 }
                 }
                 Item { Layout.fillWidth: true }
                 LogosText {
@@ -121,11 +122,12 @@ Rectangle {
                     font.pixelSize: Theme.typography.secondaryText
                 }
                 LogosCopyButton {
+                    id: copyAddressButton
                     objectName: "lezAccountCopy"
                     visible: root.address.length > 0
                     value: root.address
                     Accessible.name: qsTr("Copy address")
-                    LogosToolTip { text: qsTr("Copy address"); visible: parent.hovered; delay: 400 }
+                    LogosToolTip { text: qsTr("Copy address"); visible: copyAddressButton.hovered; delay: 400 }
                 }
                 Item { Layout.fillWidth: true }
             }
@@ -152,10 +154,11 @@ Rectangle {
                     font.pixelSize: Theme.typography.secondaryText
                 }
                 LogosCopyButton {
+                    id: copyKeysButton
                     objectName: "lezAccountKeysCopy"
                     value: root.keysJson
                     Accessible.name: qsTr("Copy keys")
-                    LogosToolTip { text: qsTr("Copy keys: what someone needs to send to this account privately"); visible: parent.hovered; delay: 400 }
+                    LogosToolTip { text: qsTr("Copy keys: what someone needs to send to this account privately"); visible: copyKeysButton.hovered; delay: 400 }
                 }
                 Item { Layout.fillWidth: true }
             }
