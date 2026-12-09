@@ -1164,6 +1164,7 @@ Rectangle {
                 }
                 accountInfo: accountInfoStore.entries
                 explorerIndexerUrl: root.backend ? root.backend.explorerIndexerUrl : ""
+                explorerChannelId: root.backend ? root.backend.explorerChannelId : ""
                 explorerConfigText: root.backend ? root.backend.explorerConfigText : ""
                 explorerDefaultConfig: root.backend ? root.backend.explorerDefaultConfig : ""
                 explorerSettingsReply: explorerStore.settingsReply
