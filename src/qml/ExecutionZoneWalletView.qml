@@ -75,8 +75,8 @@ Rectangle {
             return errorMessage
         }
 
-        // Parse a transfer result JSON string and write to dashboardView.
-        function applyTransferResult(dashboardView, raw) {
+        // Parse a transfer result JSON string and write it to the app view.
+        function applyTransferResult(view, raw) {
             var msg = raw || ""
             var isError = false
             try {
@@ -90,9 +90,9 @@ Rectangle {
             } catch (e) {
                 if (msg.length > 0) isError = true
             }
-            dashboardView.transferResult = msg
-            dashboardView.transferResultIsError = isError
-            dashboardView.transferTxHash = (obj && obj.tx_hash) ? obj.tx_hash : ""
+            view.transferResult = msg
+            view.transferResultIsError = isError
+            view.transferTxHash = (obj && obj.tx_hash) ? obj.tx_hash : ""
         }
     }
 
@@ -227,13 +227,13 @@ Rectangle {
         // Whether the real send generates a proof, which takes a while.
         property bool proves: false
 
-        function begin(dashboardView, slotName, slotArgs, generatesProof) {
+        function begin(view, slotName, slotArgs, generatesProof) {
             if (!root.backend) return
-            dashboard = dashboardView
+            dashboard = view
             slot = slotName
             args = slotArgs
             proves = generatesProof
-            send(dashboardView.feeParams || "")
+            send(view.feeParams || "")
         }
 
         function send(feeParamsJson) {
@@ -907,11 +907,11 @@ Rectangle {
         Component {
             id: mainView
             AppView {
-                id: dashboardView
+                id: appView
                 estimatesFees: true
                 onFeeEstimateRequested: (ticket, slotName, slotArgs, feeParamsJson) =>
                     estimator.run(slotName, slotArgs, feeParamsJson,
-                                  function (result) { dashboardView.feeEstimated(ticket, result) })
+                                  function (result) { appView.feeEstimated(ticket, result) })
                 page: root.currentTab
                 networkKey: root.networkKey
                 networkName: root.networkNameOf(root.networkKey)
@@ -924,7 +924,7 @@ Rectangle {
                 onTabRequested: (key) => root.currentTab = key
                 Connections {
                     target: root
-                    function onTabReselected(key) { if (key === "balance") dashboardView.openAccountId = "" }
+                    function onTabReselected(key) { if (key === "balance") appView.openAccountId = "" }
                 }
                 sequencerAddr: root.backend ? root.backend.sequencerAddr : ""
                 channelId: root.backend ? root.backend.depositChannelId : ""
@@ -977,19 +977,19 @@ Rectangle {
                     root.backend.refreshBalances()  // void slot, fire-and-forget
                 }
                 onTransferPublicRequested: (fromId, toAddress, amount) =>
-                    sendFlow.begin(dashboardView, "transferPublic", [fromId, toAddress, amount], false)
+                    sendFlow.begin(appView, "transferPublic", [fromId, toAddress, amount], false)
                 onTransferPrivateRequested: (fromId, toKeysJsonOrAddress, amount) =>
-                    sendFlow.begin(dashboardView, "transferPrivate", [fromId, toKeysJsonOrAddress, amount], true)
+                    sendFlow.begin(appView, "transferPrivate", [fromId, toKeysJsonOrAddress, amount], true)
                 onTransferPrivateOwnedRequested: (fromId, toAccountId, amount) =>
-                    sendFlow.begin(dashboardView, "transferPrivateOwned", [fromId, toAccountId, amount], true)
+                    sendFlow.begin(appView, "transferPrivateOwned", [fromId, toAccountId, amount], true)
                 onTransferShieldedRequested: (fromId, toKeysJsonOrAddress, amount) =>
-                    sendFlow.begin(dashboardView, "transferShielded", [fromId, toKeysJsonOrAddress, amount], true)
+                    sendFlow.begin(appView, "transferShielded", [fromId, toKeysJsonOrAddress, amount], true)
                 onTransferShieldedOwnedRequested: (fromId, toAccountId, amount) =>
-                    sendFlow.begin(dashboardView, "transferShieldedOwned", [fromId, toAccountId, amount], true)
+                    sendFlow.begin(appView, "transferShieldedOwned", [fromId, toAccountId, amount], true)
                 onTransferDeshieldedRequested: (fromId, toAccountId, amount) =>
-                    sendFlow.begin(dashboardView, "transferDeshielded", [fromId, toAccountId, amount], true)
+                    sendFlow.begin(appView, "transferDeshielded", [fromId, toAccountId, amount], true)
                 onBridgeWithdrawRequested: (fromId, bedrockAccountPkHex, amount) =>
-                    sendFlow.begin(dashboardView, "bridgeWithdraw", [fromId, bedrockAccountPkHex, amount], false)
+                    sendFlow.begin(appView, "bridgeWithdraw", [fromId, bedrockAccountPkHex, amount], false)
                 onLabelRequested: (accountId, isPublic) => {
                     setLabelDialog.accountId = accountId
                     setLabelDialog.isPublic = isPublic
