@@ -36,6 +36,8 @@ ColumnLayout {
     // its sequencer's config in effect and the default, and how the last save or cache
     // delete went ({ text, isError, savedJson }).
     property string explorerIndexerUrl: ""
+    // The LEZ channel the Explorer follows, from the wallet's network (64 hex, "" if unknown).
+    property string explorerChannelId: ""
     property string explorerConfigText: ""
     property string explorerDefaultConfig: ""
     property var explorerSettingsReply: ({})
@@ -174,6 +176,7 @@ ColumnLayout {
                     configText: root.explorerConfigText
                     defaultConfig: root.explorerDefaultConfig
                     reply: root.explorerSettingsReply
+                    channelId: root.explorerChannelId
                     onSaveRequested: (json) => root.explorerSaveRequested(json)
                     onResetCacheRequested: root.explorerResetCacheRequested()
                 }

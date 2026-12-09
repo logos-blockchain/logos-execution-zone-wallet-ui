@@ -4,8 +4,10 @@ import Logos.Controls
 import Logos.Layouts
 import Logos.Theme
 
-// The Explorer's own sequencer: the node and channel it reads, the raw config behind them,
-// Save & restart, and Delete cache. Data in, signals out: the top view saves and deletes,
+import "../controls"
+
+// The Explorer's own sequencer: the node it reads (and, shown, the channel, which comes from the
+// wallet's network), the raw config behind them, Save & restart, and Delete cache. Data in, signals out: the top view saves and deletes,
 // and says how it went in `reply`. Shown in Settings.
 ColumnLayout {
     id: root
@@ -18,9 +20,12 @@ ColumnLayout {
     property string defaultConfig: ""
     // How the last save or cache delete went: { text, isError, savedJson }.
     property var reply: ({})
+    // The LEZ channel the Explorer follows (64 hex, "" if not known yet). It comes from the
+    // wallet's network, whatever the config says, so it is shown, not edited.
+    property string channelId: ""
 
     // --- outputs ---
-    // A config to write and restart the sequencer with (JSON, the form's fields merged in).
+    // A config to write and restart the sequencer with (JSON, the node URL merged in).
     signal saveRequested(string json)
     // Delete the sequencer's local index and re-sync; asked only after a second tap.
     signal resetCacheRequested()
@@ -76,19 +81,15 @@ ColumnLayout {
         function populateFrom(json) {
             let obj = {}
             try { obj = JSON.parse(json) } catch (e) { obj = {} }
-            // The sequencer's config: bedrock_config.node_url and bedrock_config.channel_id.
-            // The old indexer's addr / top-level channel_id still read.
+            // The sequencer's config: bedrock_config.node_url. The old indexer's addr still reads.
             const bc = obj.bedrock_config || {}
             addrInput.text = bc.node_url || bc.addr || ""
-            channelInput.text = bc.channel_id || obj.channel_id || ""
         }
 
         // "" when the fields are valid, else the first problem.
         function validateFields() {
             if (!/^https?:\/\/.+/.test(addrInput.text.trim()))
                 return qsTr("The node address must start with http:// or https://.")
-            if (!/^[0-9a-fA-F]{64}$/.test(channelInput.text.trim()))
-                return qsTr("The channel ID must be exactly 64 hex characters.")
             return ""
         }
 
@@ -149,7 +150,6 @@ ColumnLayout {
                     || Array.isArray(obj.bedrock_config))
                 obj.bedrock_config = {}
             obj.bedrock_config.node_url = addrInput.text.trim()
-            obj.bedrock_config.channel_id = channelInput.text.trim().toLowerCase()
             delete obj.bedrock_config.addr
             delete obj.channel_id
             // Old indexer options: the v0.4 sequencer rejects unknown fields, so a config
@@ -190,14 +190,18 @@ ColumnLayout {
     }
 
     LogosFormField {
+        objectName: "lezExplorerChannel"
         Layout.fillWidth: true
-        label: qsTr("Channel ID")
-        error: channelInput.text.trim() === "" || /^[0-9a-fA-F]{64}$/.test(channelInput.text.trim())
-               ? "" : qsTr("Must be exactly 64 hex characters")
-        LogosTextField {
-            id: channelInput
-            objectName: "lezExplorerChannelId"
-            placeholderText: qsTr("64 hex characters")
+        label: qsTr("LEZ channel")
+        help: qsTr("Comes from the wallet's network.")
+        CopyableValue {
+            visible: root.channelId.length > 0
+            value: root.channelId
+        }
+        LogosText {
+            visible: root.channelId.length === 0
+            text: qsTr("Not known yet")
+            color: Theme.palette.textTertiary
         }
     }
 

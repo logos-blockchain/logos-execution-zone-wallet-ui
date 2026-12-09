@@ -54,6 +54,8 @@ Item {
     property bool bridgeInNoteIsError: false
     // The Explorer's block in Settings: see SettingsView.
     property string explorerIndexerUrl: ""
+    // The LEZ channel the Explorer follows, from the wallet's network (set by the top view).
+    property string explorerChannelId: ""
     property string explorerConfigText: ""
     property string explorerDefaultConfig: ""
     property var explorerSettingsReply: ({})
@@ -259,6 +261,7 @@ Item {
                     sequencerAddr: root.sequencerAddr
                     storagePath: root.storagePath
                     explorerIndexerUrl: root.explorerIndexerUrl
+                    explorerChannelId: root.explorerChannelId
                     explorerConfigText: root.explorerConfigText
                     explorerDefaultConfig: root.explorerDefaultConfig
                     explorerSettingsReply: root.explorerSettingsReply
