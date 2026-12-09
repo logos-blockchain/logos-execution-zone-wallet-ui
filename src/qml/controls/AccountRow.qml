@@ -118,7 +118,6 @@ Rectangle {
                     objectName: "lezAccountAddress"
                     text: Format.shortenMiddle(root.address)
                     textFormat: Text.PlainText
-                    font.family: Theme.typography.mono
                     font.pixelSize: Theme.typography.secondaryText
                 }
                 LogosCopyButton {
@@ -150,7 +149,6 @@ Rectangle {
                     text: qsTr("Npk %1 · Vpk %2").arg(Format.shortenMiddle(root.keys.nullifier_public_key || ""))
                                                     .arg(Format.shortenMiddle(root.keys.viewing_public_key || ""))
                     textFormat: Text.PlainText
-                    font.family: Theme.typography.mono
                     font.pixelSize: Theme.typography.secondaryText
                 }
                 LogosCopyButton {

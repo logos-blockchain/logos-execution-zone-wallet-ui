@@ -129,7 +129,6 @@ LogosComboBox {
                 text: Format.shortenMiddle(Base58.encode(option.model.accountId || ""))
                 textFormat: Text.PlainText
                 color: Theme.palette.textSecondary
-                font.family: Theme.typography.mono
                 font.pixelSize: Theme.typography.secondaryText
             }
             Item { Layout.fillWidth: true }

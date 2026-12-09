@@ -195,7 +195,6 @@ Item {
                             Layout.maximumWidth: Math.ceil(implicitWidth)
                             text: root.address
                             wrapMode: Text.WrapAnywhere
-                            font.family: Theme.typography.mono
                             font.pixelSize: Theme.typography.secondaryText
                         }
                         LogosCopyButton {
@@ -227,7 +226,6 @@ Item {
                                 Layout.maximumWidth: Math.ceil(implicitWidth)
                                 text: d.initialKey.length > 0 ? d.initialKey : "…"
                                 wrapMode: Text.WrapAnywhere
-                                font.family: Theme.typography.mono
                                 font.pixelSize: Theme.typography.secondaryText
                             }
                             LogosCopyButton {
@@ -292,7 +290,6 @@ Item {
                             text: qsTr("Npk %1 · Vpk %2").arg(Format.shortenMiddle(root.keys.nullifier_public_key || ""))
                                                             .arg(Format.shortenMiddle(root.keys.viewing_public_key || ""))
                             textFormat: Text.PlainText
-                            font.family: Theme.typography.mono
                             font.pixelSize: Theme.typography.secondaryText
                         }
                         LogosCopyButton {
@@ -332,7 +329,6 @@ Item {
                         Layout.fillWidth: true
                         text: root.address
                         wrapMode: Text.WrapAnywhere
-                        font.family: Theme.typography.mono
                         font.pixelSize: Theme.typography.secondaryText
                     }
                 }

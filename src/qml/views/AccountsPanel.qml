@@ -178,7 +178,6 @@ Item {
                         }
                         LogosText {
                             text: root.lastSyncedBlock + " / " + root.currentBlockHeight
-                            font.family: Theme.typography.mono
                             color: Theme.palette.textSecondary
                             font.pixelSize: Theme.typography.secondaryText
                         }
