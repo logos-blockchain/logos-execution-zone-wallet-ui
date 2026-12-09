@@ -49,6 +49,7 @@ logos_module(
         src/explorer/ExplorerService.h
         src/explorer/ExplorerService.cpp
         src/explorer/sync_status.h
+        src/explorer/explorer_data.h
     FIND_PACKAGES
         Qt6Gui
         Qt6Network
