@@ -22,7 +22,7 @@ RowLayout {
     LogosIconButton {
         id: backButton
         objectName: "lezExplorerBack"
-        iconSource: Qt.resolvedUrl("../icons/arrow-left.svg")
+        iconSource: LogosIcons.back
         enabled: root.canGoBack
         Accessible.name: qsTr("Back")
         onClicked: root.backClicked()
@@ -31,7 +31,9 @@ RowLayout {
     LogosIconButton {
         id: forwardButton
         objectName: "lezExplorerForward"
-        iconSource: Qt.resolvedUrl("../icons/arrow-right.svg")
+        // The design system has a back icon but no forward or home one: the Explorer's own,
+        // forward drawn as the back icon mirrored.
+        iconSource: Qt.resolvedUrl("../icons/forward.svg")
         enabled: root.canGoForward
         Accessible.name: qsTr("Forward")
         onClicked: root.forwardClicked()
