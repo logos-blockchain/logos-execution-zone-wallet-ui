@@ -25,6 +25,10 @@
 
 namespace {
 constexpr int POLL_INTERVAL_MS = 15000;
+// syncProblem's codes (see the .rep).
+constexpr int SYNC_OK = 0;
+constexpr int SYNC_SEQUENCER_UNREACHABLE = 1;
+constexpr int SYNC_STALLED = 2;
 // A balance that didn't load is read again this much later.
 constexpr int BALANCE_RETRY_MS = 3000;
     const char SETTINGS_ORG[] = "Logos";
@@ -187,7 +191,7 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     setDepositChannelId(QString());
     setLocalhostUrl(QString::fromLatin1(LOCALHOST_URL));
     setDevnetUrl(QString::fromLatin1(DEVNET_URL));
-    setSyncProblem(QString());
+    setSyncProblem(SYNC_OK);
 
     // Load persisted config/storage paths.
     QSettings s(SETTINGS_ORG, SETTINGS_APP);
@@ -391,17 +395,15 @@ void LEZWalletBackend::syncNextChunk()
         qWarning() << "LEZWalletBackend: sync made no progress at block" << synced
                    << "(target" << m_syncTarget << "), stopping.";
         // lez_core logs the cause (often a parse error: a sequencer on another LEZ version)
-        // but returns no text, so say what the person can check.
-        setSyncProblem(tr("Sync stopped at block %1 of %2. The sequencer's blocks don't read "
-                          "as this wallet's LEZ version: check the network.")
-                           .arg(synced).arg(m_syncTarget));
+        // but returns no text; the view says what the person can check.
+        setSyncProblem(SYNC_STALLED);
         m_syncing = false;
         updateBalances();
         return;
     }
 
     setLastSyncedBlock(lastVal);
-    setSyncProblem(QString());
+    setSyncProblem(SYNC_OK);
     QTimer::singleShot(0, this, &LEZWalletBackend::syncNextChunk);
 }
 
@@ -447,10 +449,9 @@ void LEZWalletBackend::fetchAndUpdateBlockHeights()
         setCurrentBlockHeight(currentVal);
     // Height 0 from an open wallet: the sequencer didn't answer.
     if (isWalletOpen() && currentVal <= 0)
-        setSyncProblem(tr("Can't reach the sequencer at %1. Balances may be out of date.")
-                           .arg(m_logos->lez_core.get_sequencer_addr()));
-    else if (currentVal > 0 && syncProblem().startsWith(tr("Can't reach")))
-        setSyncProblem(QString());
+        setSyncProblem(SYNC_SEQUENCER_UNREACHABLE);
+    else if (currentVal > 0 && syncProblem() == SYNC_SEQUENCER_UNREACHABLE)
+        setSyncProblem(SYNC_OK);
 }
 
 
@@ -697,8 +698,7 @@ QString LEZWalletBackend::createNew(QString password, QString sequencerAddr, QSt
     QString walletDir = defaultDir;
     for (int n = 2; QFile::exists(QDir(walletDir).filePath(QStringLiteral("storage.json"))); ++n) {
         if (n > 99)
-            return createFailed(tr("Too many wallets next to %1. Move some away and try again.")
-                                    .arg(defaultDir));
+            return createFailedCode(QStringLiteral("too_many_wallets"), defaultDir);
         walletDir = defaultDir + QStringLiteral("-%1").arg(n);
     }
     if (walletDir != defaultDir)

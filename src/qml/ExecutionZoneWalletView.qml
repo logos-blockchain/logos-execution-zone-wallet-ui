@@ -587,6 +587,7 @@ Rectangle {
     function createErrorText(result) {
         switch (result.error_code) {
         case "bad_channel": return qsTr("The deposit channel is 64 hex characters, or leave it empty.")
+        case "too_many_wallets": return qsTr("Too many wallets next to %1. Move some away and try again.").arg(result.folder || "")
         default:            return result.error || qsTr("Failed to create wallet.")
         }
     }
@@ -639,7 +640,17 @@ Rectangle {
         interval: 30000
         onTriggered: root.proofGrace = false
     }
-    readonly property string syncProblemShown: root.proofGrace || !root.backend ? "" : root.backend.syncProblem
+    // The backend's syncProblem code, in words ("" for none).
+    function syncProblemText(code) {
+        if (!root.backend) return ""
+        switch (code) {
+        case 1: return qsTr("Can't reach the sequencer at %1. Balances may be out of date.").arg(root.backend.sequencerAddr)
+        case 2: return qsTr("Sync stopped at block %1 of %2. The sequencer's blocks don't read as this wallet's LEZ version: check the network.")
+                           .arg(root.backend.lastSyncedBlock).arg(root.backend.currentBlockHeight)
+        default: return ""
+        }
+    }
+    readonly property string syncProblemShown: root.proofGrace || !root.backend ? "" : root.syncProblemText(root.backend.syncProblem)
 
     component WalletChip: LogosBadge {
         readonly property bool problem: root.syncProblemShown.length > 0

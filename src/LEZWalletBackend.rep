@@ -24,8 +24,10 @@ class LEZWalletBackend
     PROP(QString depositChannelId READONLY)
     PROP(QString localhostUrl READONLY)
     PROP(QString devnetUrl READONLY)
-    // Why the wallet isn't keeping up with the chain, in words; "" when it is.
-    PROP(QString syncProblem READONLY)
+    // Why the wallet isn't keeping up with the chain, as a code the view words: 0 none,
+    // 1 the sequencer didn't answer (see sequencerAddr), 2 sync stopped making progress at
+    // lastSyncedBlock (the sequencer's blocks don't read as this LEZ version).
+    PROP(int syncProblem READONLY)
 
     SLOT(QString createAccountPublic())
     SLOT(QString createAccountPrivate())
