@@ -729,7 +729,8 @@ Item {
                     objectName: "lezFeeAdvancedToggle"
                     Layout.alignment: Qt.AlignLeft
                     compact: true
-                    text: d.showAdvanced ? qsTr("Advanced ▾") : qsTr("Advanced ▸")
+                    text: qsTr("Advanced")
+                    trailingIcon.source: d.showAdvanced ? LogosIcons.triangleUp : LogosIcons.triangleDown
                     onClicked: d.showAdvanced = !d.showAdvanced
                 }
 
