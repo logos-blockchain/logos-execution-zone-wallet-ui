@@ -186,7 +186,8 @@ Item {
                         objectName: "lezAccountPageQr"
                         Layout.alignment: Qt.AlignHCenter
                         visible: root.isPublic
-                        targetSize: 280
+                        // At most 280, and no wider than the box on a phone.
+                        targetSize: Math.min(280, parent.width)
                         text: root.address
                     }
                     LogosText {
