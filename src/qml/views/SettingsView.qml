@@ -31,33 +31,23 @@ ColumnLayout {
 
     spacing: Theme.spacing.large
 
-    // A value to check or copy: in an input-like box, the middle elided when it's long.
-    component Value: Rectangle {
-        id: valueBox
+    // A value to check or copy: the design system's LogosCopyableText, its middle elided to the
+    // width it gets (the copy button copies it whole); "Unknown" with nothing to copy.
+    component Value: LogosCopyableText {
+        id: valueText
         property string value: ""
         Layout.fillWidth: true
-        implicitHeight: Theme.size.controlLarge
-        radius: Theme.spacing.radiusSmall
-        color: Theme.palette.backgroundSecondary
-        border.width: Theme.size.borderWidth
-        border.color: Theme.palette.backgroundElevated
-        RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: Theme.spacing.medium
-            anchors.rightMargin: Theme.spacing.small
-            spacing: Theme.spacing.small
-            LogosText {
-                Layout.fillWidth: true
-                elide: Text.ElideMiddle
-                text: valueBox.value.length > 0 ? valueBox.value : qsTr("Unknown")
-                color: valueBox.value.length > 0 ? Theme.palette.text : Theme.palette.textTertiary
-                font.family: Theme.typography.mono
-                font.pixelSize: Theme.typography.secondaryText
-            }
-            LogosCopyButton {
-                visible: valueBox.value.length > 0
-                value: valueBox.value
-            }
+        text: valueText.value.length > 0 ? valueMetrics.elidedText : qsTr("Unknown")
+        copyText: valueText.value
+        showCopyButton: valueText.value.length > 0
+        textColor: valueText.value.length > 0 ? Theme.palette.text : Theme.palette.textTertiary
+        TextMetrics {
+            id: valueMetrics
+            font.family: Theme.typography.publicSans
+            font.pixelSize: Theme.typography.primaryText
+            text: valueText.value
+            elide: Text.ElideMiddle
+            elideWidth: Math.max(0, valueText.availableWidth - valueText.buttonSize - Theme.spacing.small)
         }
     }
 
