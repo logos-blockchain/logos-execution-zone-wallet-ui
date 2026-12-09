@@ -12,7 +12,11 @@ Item {
     id: page
 
     // --- inputs ---
-    property var results: ({ blocks: [], transactions: [], accounts: [] })
+    property var results: ({
+            blocks: [],
+            transactions: [],
+            accounts: []
+        })
     property string query: ""
 
     // --- outputs ---
@@ -71,8 +75,7 @@ Item {
                         title: qsTr("Block #%1").arg(blockRow.modelData.blockId !== undefined ? blockRow.modelData.blockId : "?")
                         subtitle: blockRow.modelData.hash || ""
                         subtitleElide: Text.ElideMiddle
-                        caption: Labels.txCount(blockRow.modelData.txCount)
-                                 + (blockRow.modelData.timestampText ? "  ·  " + blockRow.modelData.timestampText : "")
+                        caption: Labels.txCount(blockRow.modelData.txCount) + (blockRow.modelData.timestampText ? "  ·  " + blockRow.modelData.timestampText : "")
                         showChevron: true
                         accessory: LogosBadge {
                             text: Labels.blockStatus(blockRow.modelData.status)
@@ -126,8 +129,7 @@ Item {
                         subtitle: accountRow.modelData.accountId || ""
                         subtitleElide: Text.ElideMiddle
                         caption: Labels.accountDetails(accountRow.modelData)
-                        value: accountRow.modelData.balance !== undefined
-                               ? (Units.format(String(accountRow.modelData.balance)) || String(accountRow.modelData.balance)) : ""
+                        value: accountRow.modelData.balance !== undefined ? (Units.format(String(accountRow.modelData.balance)) || String(accountRow.modelData.balance)) : ""
                         showChevron: true
                         onClicked: page.accountOpened(accountRow.modelData.accountId)
                     }

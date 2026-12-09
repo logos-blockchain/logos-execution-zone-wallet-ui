@@ -23,7 +23,7 @@ Item {
     // --- outputs ---
     signal accountOpened(string accountId)
     // Ask for the transaction again: it is in no block yet.
-    signal retryRequested()
+    signal retryRequested
 
     QtObject {
         id: d
@@ -37,7 +37,7 @@ Item {
 
         // One field of the fee, as text ("" when the transaction doesn't declare it).
         function fee(name) {
-            return page.tx.fee && page.tx.fee[name] !== undefined ? String(page.tx.fee[name]) : ""
+            return page.tx.fee && page.tx.fee[name] !== undefined ? String(page.tx.fee[name]) : "";
         }
 
         // A transaction just sent ("View in explorer" right after Send) is in no block yet:
@@ -53,8 +53,8 @@ Item {
         repeat: true
         running: d.waitingForBlock
         onTriggered: {
-            d.tries++
-            page.retryRequested()
+            d.tries++;
+            page.retryRequested();
         }
     }
 
@@ -102,8 +102,8 @@ Item {
                         objectName: "explorerTxRetry"
                         text: qsTr("Check again")
                         onClicked: {
-                            d.tries = 0
-                            page.retryRequested()
+                            d.tries = 0;
+                            page.retryRequested();
                         }
                     }
                 ]
@@ -134,7 +134,9 @@ Item {
                                 text: Labels.txType(d.txType)
                                 color: Labels.txTypeColor(d.txType, Theme.palette)
                             }
-                            Item { Layout.fillWidth: true }
+                            Item {
+                                Layout.fillWidth: true
+                            }
                         }
                     }
 
@@ -142,12 +144,16 @@ Item {
                     LogosFormField {
                         visible: d.isPublic
                         label: qsTr("Program Account")
-                        CopyableValue { value: page.tx.programAccountId || "" }
+                        CopyableValue {
+                            value: page.tx.programAccountId || ""
+                        }
                     }
                     LogosFormField {
                         visible: d.isPublic && !!page.tx.message
                         label: qsTr("Message")
-                        CopyableValue { value: page.tx.message || "" }
+                        CopyableValue {
+                            value: page.tx.message || ""
+                        }
                     }
                     LogosFormField {
                         visible: d.isPublic && !page.tx.message
@@ -160,7 +166,9 @@ Item {
                     LogosFormField {
                         visible: d.isPublic || d.isPrivate
                         label: qsTr("Signatures")
-                        LogosText { text: String(page.tx.signatureCount !== undefined ? page.tx.signatureCount : 0) }
+                        LogosText {
+                            text: String(page.tx.signatureCount !== undefined ? page.tx.signatureCount : 0)
+                        }
                     }
 
                     // Privacy-preserving. Each private action bundles a nullifier, root,
@@ -168,19 +176,22 @@ Item {
                     LogosFormField {
                         visible: d.isPrivate
                         label: qsTr("Private Actions")
-                        LogosText { text: String(page.tx.privateActionsCount !== undefined ? page.tx.privateActionsCount : 0) }
+                        LogosText {
+                            text: String(page.tx.privateActionsCount !== undefined ? page.tx.privateActionsCount : 0)
+                        }
                     }
                     LogosFormField {
                         visible: d.isPrivate
                         label: qsTr("Proof Size")
-                        LogosText { text: qsTr("%1 bytes").arg(page.tx.proofSizeBytes !== undefined ? page.tx.proofSizeBytes : 0) }
+                        LogosText {
+                            text: qsTr("%1 bytes").arg(page.tx.proofSizeBytes !== undefined ? page.tx.proofSizeBytes : 0)
+                        }
                     }
                     LogosFormField {
                         visible: d.isPrivate
                         label: qsTr("Validity Window")
                         LogosText {
-                            text: "[" + (page.tx.validityWindowStart !== undefined ? page.tx.validityWindowStart : 0)
-                                  + ", " + (page.tx.validityWindowEnd !== undefined ? page.tx.validityWindowEnd : 0) + ")"
+                            text: "[" + (page.tx.validityWindowStart !== undefined ? page.tx.validityWindowStart : 0) + ", " + (page.tx.validityWindowEnd !== undefined ? page.tx.validityWindowEnd : 0) + ")"
                         }
                     }
                 }
@@ -207,22 +218,30 @@ Item {
                     LogosFormField {
                         visible: d.hasFee
                         label: qsTr("Payer")
-                        CopyableValue { value: d.fee("payer") }
+                        CopyableValue {
+                            value: d.fee("payer")
+                        }
                     }
                     LogosFormField {
                         visible: d.hasFee
                         label: qsTr("Gas Limit")
-                        LogosText { text: d.fee("gasLimit") }
+                        LogosText {
+                            text: d.fee("gasLimit")
+                        }
                     }
                     LogosFormField {
                         visible: d.hasFee
                         label: qsTr("Tip")
-                        LogosText { text: Units.format(d.fee("tip")) || d.fee("tip") }
+                        LogosText {
+                            text: Units.format(d.fee("tip")) || d.fee("tip")
+                        }
                     }
                     LogosFormField {
                         visible: d.hasFee
                         label: qsTr("Max Fee")
-                        LogosText { text: Units.format(d.fee("maxFee")) || d.fee("maxFee") }
+                        LogosText {
+                            text: Units.format(d.fee("maxFee")) || d.fee("maxFee")
+                        }
                     }
                 }
             }
@@ -248,17 +267,23 @@ Item {
                     LogosFormField {
                         visible: d.hasFee
                         label: qsTr("Paid")
-                        LogosText { text: qsTr("In proof (private)") }
+                        LogosText {
+                            text: qsTr("In proof (private)")
+                        }
                     }
                     LogosFormField {
                         visible: d.fee("refundTo").length > 0
                         label: qsTr("Refund To")
-                        CopyableValue { value: d.fee("refundTo") }
+                        CopyableValue {
+                            value: d.fee("refundTo")
+                        }
                     }
                     LogosFormField {
                         visible: d.hasFee
                         label: qsTr("Fallback Action")
-                        LogosText { text: page.tx.fee && page.tx.fee.hasFallback ? qsTr("Yes") : qsTr("No") }
+                        LogosText {
+                            text: page.tx.fee && page.tx.fee.hasFallback ? qsTr("Yes") : qsTr("No")
+                        }
                     }
                 }
             }
@@ -283,8 +308,7 @@ Item {
                         subtitle: accountRow.modelData.accountId || ""
                         subtitleElide: Text.ElideMiddle
                         caption: Labels.accountDetails(accountRow.modelData)
-                        value: accountRow.modelData.balance !== undefined
-                               ? (Units.format(String(accountRow.modelData.balance)) || String(accountRow.modelData.balance)) : ""
+                        value: accountRow.modelData.balance !== undefined ? (Units.format(String(accountRow.modelData.balance)) || String(accountRow.modelData.balance)) : ""
                         showChevron: true
                         onClicked: page.accountOpened(accountRow.modelData.accountId)
                     }

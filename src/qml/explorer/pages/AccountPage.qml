@@ -84,14 +84,15 @@ Item {
                     LogosFormField {
                         label: qsTr("Balance")
                         LogosText {
-                            text: page.account.balanceValid === false ? qsTr("Invalid encoding")
-                                  : (Units.format(String(page.account.balance || "0")) || String(page.account.balance || "0"))
+                            text: page.account.balanceValid === false ? qsTr("Invalid encoding") : (Units.format(String(page.account.balance || "0")) || String(page.account.balance || "0"))
                             color: page.account.balanceValid === false ? Theme.palette.textMuted : Theme.palette.success
                         }
                     }
                     LogosFormField {
                         label: qsTr("Nonce")
-                        LogosText { text: page.account.nonce || "0" }
+                        LogosText {
+                            text: page.account.nonce || "0"
+                        }
                     }
                 }
             }
@@ -123,7 +124,9 @@ Item {
 
                         LogosFormField {
                             label: qsTr("Program Account")
-                            CopyableValue { value: actorState.modelData.programAccountId || "" }
+                            CopyableValue {
+                                value: actorState.modelData.programAccountId || ""
+                            }
                         }
                         LogosFormField {
                             label: qsTr("Data Size")

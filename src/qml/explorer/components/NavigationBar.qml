@@ -12,10 +12,10 @@ RowLayout {
     property bool canGoBack: false
     property bool canGoForward: false
 
-    signal backClicked()
-    signal forwardClicked()
-    signal refreshClicked()
-    signal homeClicked()
+    signal backClicked
+    signal forwardClicked
+    signal refreshClicked
+    signal homeClicked
 
     spacing: Theme.spacing.small
 
@@ -26,7 +26,11 @@ RowLayout {
         enabled: root.canGoBack
         Accessible.name: qsTr("Back")
         onClicked: root.backClicked()
-        LogosToolTip { text: qsTr("Back"); visible: backButton.hovered; delay: 400 }
+        LogosToolTip {
+            text: qsTr("Back")
+            visible: backButton.hovered
+            delay: 400
+        }
     }
     LogosIconButton {
         id: forwardButton
@@ -37,7 +41,11 @@ RowLayout {
         enabled: root.canGoForward
         Accessible.name: qsTr("Forward")
         onClicked: root.forwardClicked()
-        LogosToolTip { text: qsTr("Forward"); visible: forwardButton.hovered; delay: 400 }
+        LogosToolTip {
+            text: qsTr("Forward")
+            visible: forwardButton.hovered
+            delay: 400
+        }
     }
     LogosIconButton {
         id: refreshButton
@@ -45,7 +53,11 @@ RowLayout {
         iconSource: LogosIcons.refresh
         Accessible.name: qsTr("Refresh")
         onClicked: root.refreshClicked()
-        LogosToolTip { text: qsTr("Refresh"); visible: refreshButton.hovered; delay: 400 }
+        LogosToolTip {
+            text: qsTr("Refresh")
+            visible: refreshButton.hovered
+            delay: 400
+        }
     }
     LogosIconButton {
         id: homeButton
@@ -53,6 +65,10 @@ RowLayout {
         iconSource: Qt.resolvedUrl("../icons/home.svg")
         Accessible.name: qsTr("Home")
         onClicked: root.homeClicked()
-        LogosToolTip { text: qsTr("Home"); visible: homeButton.hovered; delay: 400 }
+        LogosToolTip {
+            text: qsTr("Home")
+            visible: homeButton.hovered
+            delay: 400
+        }
     }
 }

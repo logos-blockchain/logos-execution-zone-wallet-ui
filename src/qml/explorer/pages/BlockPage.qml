@@ -116,7 +116,9 @@ Item {
                                 text: Labels.blockStatus(page.block.status)
                                 color: Labels.blockStatusColor(page.block.status, Theme.palette)
                             }
-                            Item { Layout.fillWidth: true }
+                            Item {
+                                Layout.fillWidth: true
+                            }
                         }
                     }
                     LogosFormField {
