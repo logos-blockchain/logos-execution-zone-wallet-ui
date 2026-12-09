@@ -385,7 +385,16 @@ Item {
             return
         }
         d.estimating = true
+        // Max is for the account, recipient and fee choice as they are now: an answer that
+        // arrives after any of them changed is dropped, so it never fills another account's amount.
+        var asked = JSON.stringify([req.slot, req.args[0], req.args[1], d.feeParamsJson()])
         d.requestEstimate(req.slot, req.args, d.feeParamsJson(), function (res) {
+            var now = d.currentRequest("0.000000001")
+            if (!now || JSON.stringify([now.slot, now.args[0], now.args[1], d.feeParamsJson()]) !== asked) {
+                d.estimating = false
+                root.scheduleEstimate()
+                return
+            }
             d.estimating = false
             var f = res.ok && res.report ? res.report.fee : null
             if (!f) { d.estimateError = res.error || ""; return }
