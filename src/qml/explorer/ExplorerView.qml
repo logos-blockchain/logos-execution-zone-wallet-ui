@@ -184,7 +184,7 @@ Rectangle {
 
     Component {
         id: homePage
-        ExHomePage {
+        HomePage {
             recentBlocks: root.recentBlocks
             syncState: d.syncState
             syncError: d.syncError
@@ -195,7 +195,7 @@ Rectangle {
     }
     Component {
         id: blockPage
-        ExBlockPage {
+        BlockPage {
             blockId: d.shown.param
             loaded: d.answer.loaded === true
             block: d.answer.value || ({})
@@ -205,7 +205,7 @@ Rectangle {
     }
     Component {
         id: txPage
-        ExTransactionPage {
+        TransactionPage {
             txHash: d.shown.param
             loaded: d.answer.loaded === true
             tx: d.answer.value || ({})
@@ -215,7 +215,7 @@ Rectangle {
     }
     Component {
         id: accountPage
-        ExAccountPage {
+        AccountPage {
             accountId: d.shown.param
             loaded: d.answer.loaded === true
             account: d.answer.value || ({})
@@ -226,7 +226,7 @@ Rectangle {
     }
     Component {
         id: searchPage
-        ExSearchResultsPage {
+        SearchResultsPage {
             results: d.shown.param || ({})
             query: d.shown.query || ""
             onBlockOpened: (blockId) => root.navigateBlock(blockId)
@@ -248,7 +248,7 @@ Rectangle {
             columnSpacing: Theme.spacing.medium
             rowSpacing: Theme.spacing.small
 
-            ExNavigationBar {
+            NavigationBar {
                 objectName: "lezExplorerNav"
                 canGoBack: d.histIndex > 0
                 canGoForward: d.histIndex < d.history.length - 1
