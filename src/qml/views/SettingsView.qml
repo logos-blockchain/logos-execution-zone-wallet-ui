@@ -177,6 +177,7 @@ ColumnLayout {
                     defaultConfig: root.explorerDefaultConfig
                     reply: root.explorerSettingsReply
                     channelId: root.explorerChannelId
+                    usesIndexer: explorerField.indexer.length > 0
                     onSaveRequested: (json) => root.explorerSaveRequested(json)
                     onResetCacheRequested: root.explorerResetCacheRequested()
                 }

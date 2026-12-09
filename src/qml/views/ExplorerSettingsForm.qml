@@ -23,6 +23,9 @@ ColumnLayout {
     // The LEZ channel the Explorer follows (64 hex, "" if not known yet). It comes from the
     // wallet's network, whatever the config says, so it is shown, not edited.
     property string channelId: ""
+    // The Explorer reads the network's indexer: these settings aren't used meanwhile, so Save &
+    // restart and Delete cache, which would start the unused sequencer, are off.
+    property bool usesIndexer: false
 
     // --- outputs ---
     // A config to write and restart the sequencer with (JSON, the node URL merged in).
@@ -104,6 +107,8 @@ ColumnLayout {
         // Delete the sequencer's local index and re-sync: the first tap arms, a second one
         // confirms (it wipes the index).
         function resetCache() {
+            if (root.usesIndexer)
+                return
             // Nothing to reset to until a config has been saved: don't arm, point at Save.
             if (root.configText.length === 0) {
                 d.confirmingReset = false
@@ -125,6 +130,8 @@ ColumnLayout {
         function save() {
             // A save cancels a pending cache-delete confirmation.
             d.confirmingReset = false
+            if (root.usesIndexer)
+                return
 
             const problem = d.validateFields()
             if (problem !== "") {
@@ -223,35 +230,50 @@ ColumnLayout {
         LogosTextArea {
             id: editor
             objectName: "lezExplorerConfigJson"
-            font.family: Theme.typography.mono
             font.pixelSize: Theme.typography.secondaryText
             onTextChanged: if (!d.seedingEditor) d.jsonDirty = true
         }
     }
 
-    // Save first, the destructive one last and apart.
-    RowLayout {
+    LogosText {
+        objectName: "lezExplorerIndexerNote"
+        Layout.fillWidth: true
+        visible: root.usesIndexer
+        wrapMode: Text.WordWrap
+        color: Theme.palette.textSecondary
+        font.pixelSize: Theme.typography.secondaryText
+        text: qsTr("Not used while the Explorer reads this network's indexer, so Save & restart "
+                   + "and Delete cache are off.")
+    }
+
+    // The destructive one apart at the start, Save last: one row while they fit, stacked
+    // full width on a phone (Save last, where the thumb is).
+    LogosButtonRow {
+        objectName: "lezExplorerSettingsActions"
         Layout.fillWidth: true
         Layout.topMargin: Theme.spacing.small
-        spacing: Theme.spacing.small
-
-        LogosButton {
-            objectName: "lezExplorerSave"
-            variant: LogosButton.Variant.Primary
-            text: qsTr("Save & restart")
-            onClicked: d.save()
-        }
-        LogosButton {
-            objectName: "lezExplorerReset"
-            text: qsTr("Reset to default")
-            onClicked: d.resetToDefault()
-        }
-        Item { Layout.fillWidth: true }
-        LogosButton {
-            objectName: "lezExplorerDeleteCache"
-            text: d.confirmingReset ? qsTr("Confirm delete") : qsTr("Delete cache")
-            onClicked: d.resetCache()
-        }
+        leftActions: [
+            LogosButton {
+                objectName: "lezExplorerDeleteCache"
+                enabled: !root.usesIndexer
+                text: d.confirmingReset ? qsTr("Confirm delete") : qsTr("Delete cache")
+                onClicked: d.resetCache()
+            }
+        ]
+        rightActions: [
+            LogosButton {
+                objectName: "lezExplorerReset"
+                text: qsTr("Reset to default")
+                onClicked: d.resetToDefault()
+            },
+            LogosButton {
+                objectName: "lezExplorerSave"
+                variant: LogosButton.Variant.Primary
+                enabled: !root.usesIndexer
+                text: qsTr("Save & restart")
+                onClicked: d.save()
+            }
+        ]
     }
 
     LogosText {
