@@ -115,10 +115,10 @@ Item {
                 visible: page.loaded && d.found
 
                 // Labels beside the values on a wide page, above them on a narrow one. Read-only
-                // details, not a form to fill in: as wide as the box.
+                // details, not a form to fill in: as wide as the page.
                 LogosFormLayout {
                     width: parent.width
-                    maximumWidth: width
+                    maximumWidth: scroll.availableWidth
 
                     LogosFormField {
                         label: qsTr("Hash")
@@ -145,14 +145,14 @@ Item {
                         CopyableValue { value: page.tx.programAccountId || "" }
                     }
                     LogosFormField {
-                        visible: d.isPublic
+                        visible: d.isPublic && !!page.tx.message
                         label: qsTr("Message")
-                        CopyableValue {
-                            visible: !!page.tx.message
-                            value: page.tx.message || ""
-                        }
+                        CopyableValue { value: page.tx.message || "" }
+                    }
+                    LogosFormField {
+                        visible: d.isPublic && !page.tx.message
+                        label: qsTr("Message")
                         LogosText {
-                            visible: !page.tx.message
                             text: qsTr("(empty)")
                             color: Theme.palette.textMuted
                         }
@@ -196,7 +196,7 @@ Item {
 
                 LogosFormLayout {
                     width: parent.width
-                    maximumWidth: width
+                    maximumWidth: scroll.availableWidth
 
                     LogosText {
                         visible: !d.hasFee
@@ -237,7 +237,7 @@ Item {
 
                 LogosFormLayout {
                     width: parent.width
-                    maximumWidth: width
+                    maximumWidth: scroll.availableWidth
 
                     LogosText {
                         visible: !d.hasFee

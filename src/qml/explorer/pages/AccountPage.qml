@@ -69,10 +69,10 @@ Item {
                 visible: page.loaded && d.found
 
                 // Labels beside the values on a wide page, above them on a narrow one. Read-only
-                // details, not a form to fill in: as wide as the box.
+                // details, not a form to fill in: as wide as the page.
                 LogosFormLayout {
                     width: parent.width
-                    maximumWidth: width
+                    maximumWidth: scroll.availableWidth
 
                     LogosFormField {
                         label: qsTr("Account ID")
@@ -119,7 +119,7 @@ Item {
 
                     LogosFormLayout {
                         width: parent.width
-                        maximumWidth: width
+                        maximumWidth: scroll.availableWidth
 
                         LogosFormField {
                             label: qsTr("Program Account")

@@ -20,6 +20,6 @@ LogosCopyableText {
         font.pixelSize: Theme.typography.primaryText
         text: root.value
         elide: Text.ElideMiddle
-        elideWidth: Math.max(0, root.availableWidth - (root.showCopyButton ? root.buttonSize + Theme.spacing.small : 0))
+        elideWidth: Math.max(0, root.availableWidth - (root.showCopyButton ? root.copyButtonItem.implicitWidth + Theme.spacing.small : 0))
     }
 }
