@@ -9,6 +9,7 @@ import Logos.Theme
 // and says how it went in `reply`. Shown in Settings.
 ColumnLayout {
     id: root
+    objectName: "lezExplorerSettingsForm"
 
     // --- inputs ---
     // The config in effect ("" before the first save) and the built-in default. The fields
@@ -35,8 +36,10 @@ ColumnLayout {
     onReplyChanged: {
         if (root.reply.text !== undefined)
             d.setStatus(root.reply.text, root.reply.isError === true)
-        if (root.reply.savedJson)
+        if (root.reply.savedJson) {
             d.seedEditor(root.reply.savedJson)
+            d.resetPending = false
+        }
     }
 
     QtObject {
@@ -49,6 +52,10 @@ ColumnLayout {
         // True once the raw JSON is edited; that text then becomes the base document that
         // Save merges the form fields into.
         property bool jsonDirty: false
+        // Set by "Reset to default" until a save goes through: Save then starts from the
+        // default the editor shows, not from the saved config, and saves even when the fields
+        // match what is saved (a broken saved config is what a reset is for).
+        property bool resetPending: false
         property bool advancedOpen: false
         property bool seedingEditor: false
 
@@ -89,6 +96,7 @@ ColumnLayout {
             d.confirmingReset = false
             d.populateFrom(root.defaultConfig)
             d.seedEditor(root.defaultConfig)
+            d.resetPending = true
             d.setStatus("", false)
         }
 
@@ -110,8 +118,8 @@ ColumnLayout {
             root.resetCacheRequested()
         }
 
-        // Merge the form's keys into the base JSON (the edited raw JSON if any, else the saved
-        // config) and ask to save and restart. Other keys (auth, cross_zone,
+        // Merge the form's keys into the base JSON (the edited raw JSON, or the default after a
+        // reset, else the saved config) and ask to save and restart. Other keys (auth, cross_zone,
         // bridge_lock_holdings, ...) are kept.
         function save() {
             // A save cancels a pending cache-delete confirmation.
@@ -123,7 +131,7 @@ ColumnLayout {
                 return
             }
 
-            const base = d.jsonDirty ? editor.text
+            const base = d.jsonDirty || d.resetPending ? editor.text
                        : (root.configText.length > 0 ? root.configText : root.defaultConfig)
             let obj
             try {
@@ -153,7 +161,7 @@ ColumnLayout {
 
             // Edits that cancel out (or a Save with nothing touched) shouldn't bounce the
             // sequencer: compared as JSON, so formatting alone doesn't force a restart.
-            if (root.configText.length > 0) {
+            if (root.configText.length > 0 && !d.resetPending) {
                 try {
                     if (JSON.stringify(JSON.parse(root.configText)) === JSON.stringify(obj)) {
                         d.seedEditor(out)
