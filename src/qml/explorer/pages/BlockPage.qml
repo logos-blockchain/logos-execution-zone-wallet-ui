@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import Logos.Controls
 import Logos.Layouts
 import Logos.Theme
-import "../components"
+import "../../controls"
 import "../Labels.js" as Labels
 
 // One block: its header, then its transactions.
