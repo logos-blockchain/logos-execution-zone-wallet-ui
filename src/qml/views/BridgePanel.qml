@@ -34,7 +34,7 @@ ColumnLayout {
     // --- Public API: signals out ---
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
     signal accountInfoWanted(string accountIdHex)
-    signal bridgeInRequested(string accountIdHex)
+    signal bridgeInRequested(string accountIdHex, string label)
 
     QtObject {
         id: d
@@ -92,7 +92,7 @@ ColumnLayout {
             bridgeNote: root.bridgeInNote
             bridgeNoteIsError: root.bridgeInNoteIsError
             onAccountInfoWanted: (accountIdHex) => root.accountInfoWanted(accountIdHex)
-            onBridgeInRequested: (accountIdHex) => root.bridgeInRequested(accountIdHex)
+            onBridgeInRequested: (accountIdHex, label) => root.bridgeInRequested(accountIdHex, label)
         }
     }
 

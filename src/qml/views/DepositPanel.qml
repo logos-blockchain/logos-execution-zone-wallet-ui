@@ -37,7 +37,8 @@ ColumnLayout {
     signal accountInfoWanted(string accountIdHex)
     // Open the Blockchain app's Bridge with this account as the recipient; the top view
     // builds the request (deposit code, channel, sequencer) and answers in bridgeNote.
-    signal bridgeInRequested(string accountIdHex)
+    // label: the account's name as this picker shows it, for the Blockchain app to show.
+    signal bridgeInRequested(string accountIdHex, string label)
 
     QtObject {
         id: d
@@ -126,7 +127,8 @@ ColumnLayout {
                     text: qsTr("Bridge in Blockchain app")
                     variant: LogosButton.Variant.Primary
                     enabled: d.keyKnown && root.channelId.length > 0
-                    onClicked: root.bridgeInRequested(d.accountHex)
+                    onClicked: root.bridgeInRequested(d.accountHex,
+                                                      accountPicker.nameFor(accountPicker.currentText, d.accountHex))
                 }
                 Hint {
                     objectName: "lezBridgeNote"

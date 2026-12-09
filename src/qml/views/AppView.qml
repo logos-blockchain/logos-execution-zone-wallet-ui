@@ -67,7 +67,8 @@ Item {
     // A public account's key and on-chain state are wanted (they arrive in accountInfo).
     signal accountInfoWanted(string accountIdHex)
     // Open the Blockchain app's Bridge with this public account as the recipient.
-    signal bridgeInRequested(string accountIdHex)
+    // label: the account's name, which the Blockchain app shows as the recipient.
+    signal bridgeInRequested(string accountIdHex, string label)
     // A tab the page wants shown, e.g. Send from an account's page.
     signal tabRequested(string key)
     // Settings: the deposit channel for a network that isn't a preset (64 hex, or "" to clear).
@@ -205,7 +206,7 @@ Item {
                     transferPending: root.transferPending
                     onBridgeWithdrawRequested: (fromId, pk, amount) => root.bridgeWithdrawRequested(fromId, pk, amount)
                     onAccountInfoWanted: (accountIdHex) => root.accountInfoWanted(accountIdHex)
-                    onBridgeInRequested: (accountIdHex) => root.bridgeInRequested(accountIdHex)
+                    onBridgeInRequested: (accountIdHex, label) => root.bridgeInRequested(accountIdHex, label)
                 }
                 TransferResult {
                     Layout.fillWidth: true
