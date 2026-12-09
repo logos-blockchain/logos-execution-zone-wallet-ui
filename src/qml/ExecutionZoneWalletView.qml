@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -96,7 +98,7 @@ Rectangle {
 
     QtObject {
         id: d
-        readonly property bool isWalletOpen: backend && backend.isWalletOpen
+        readonly property bool isWalletOpen: root.backend && root.backend.isWalletOpen
         // A new account is being made: its New account button says Creating… until the
         // account shows in its list (a private one takes ~20 s after the call returns), the
         // call fails, or two minutes pass.
@@ -118,11 +120,11 @@ Rectangle {
             d.showNotice(LogosNotice.Error, isPublic ? qsTr("Couldn't create a public account. Try again in a moment.")
                                                      : qsTr("Couldn't create a private account. Try again in a moment."))
         }
-        // Until this is true the backend has not finished deciding whether there
+        // Until this is true the root.backend has not finished deciding whether there
         // is a wallet to open, so "not open" carries no information yet.
-        readonly property bool isStartupResolved: backend !== null && backend.isStartupResolved
+        readonly property bool isStartupResolved: root.backend !== null && root.backend.isStartupResolved
         // A saved wallet waits for its password before it can open.
-        readonly property bool needsPassword: backend !== null && backend.needsPassword
+        readonly property bool needsPassword: root.backend !== null && root.backend.needsPassword
 
         onIsStartupResolvedChanged: if (root.ready) updateStack(isWalletOpen)
         onNeedsPasswordChanged: if (root.ready) updateStack(isWalletOpen)
@@ -156,7 +158,7 @@ Rectangle {
     }
 
     // A notice raised at startup (saved files gone, a wallet that can't be read) can come before
-    // the view is connected: show what the backend holds once it is ready.
+    // the view is connected: show what the root.backend holds once it is ready.
     onReadyChanged: {
         receiveDeposit.show()
         if (!ready) return
@@ -173,27 +175,27 @@ Rectangle {
     }
 
     Connections {
-        target: backend
-        enabled: backend !== null
+        target: root.backend
+        enabled: root.backend !== null
         function onNoticeChanged() {
-            d.showNotice(LogosNotice.Error, backend.notice)
+            d.showNotice(LogosNotice.Error, root.backend.notice)
         }
     }
 
     color: Theme.palette.background
 
-    // Dry runs for the Send form's inline fee: the same backend slot a send would use, with
+    // Dry runs for the Send form's inline fee: the same root.backend slot a send would use, with
     // dryRun set. Every request is answered; the form drops answers it no longer needs, so an
     // estimate and a Max running at once can't swallow each other's answer.
     QtObject {
         id: estimator
 
         function run(slotName, slotArgs, feeParamsJson, onResult) {
-            if (!backend || typeof backend[slotName] !== "function") {
+            if (!root.backend || typeof root.backend[slotName] !== "function") {
                 onResult({ ok: false, error: "", report: null })
                 return
             }
-            logos.watch(backend[slotName](slotArgs[0], slotArgs[1], slotArgs[2], feeParamsJson, true),
+            logos.watch(root.backend[slotName](slotArgs[0], slotArgs[1], slotArgs[2], feeParamsJson, true),
                 function(raw) {
                     var obj = null
                     try { obj = JSON.parse(raw) } catch (e) {}
@@ -219,14 +221,14 @@ Rectangle {
         id: sendFlow
 
         property var dashboard: null
-        // The backend slot and its (from, to, amount) arguments.
+        // The root.backend slot and its (from, to, amount) arguments.
         property string slot: ""
         property var args: []
         // Whether the real send generates a proof, which takes a while.
         property bool proves: false
 
         function begin(dashboardView, slotName, slotArgs, generatesProof) {
-            if (!backend) return
+            if (!root.backend) return
             dashboard = dashboardView
             slot = slotName
             args = slotArgs
@@ -240,7 +242,7 @@ Rectangle {
             dashboard.transferPending = true
             dashboard.transferProving = proves
             root.walletProving = proves
-            logos.watch(backend[slot](args[0], args[1], args[2], feeParamsJson, false),
+            logos.watch(root.backend[slot](args[0], args[1], args[2], feeParamsJson, false),
                 function(raw) { sendFlow.finish(raw) },
                 function(error) { sendFlow.finish(JSON.stringify({ success: false, error: qsTr("Error: %1").arg(error) })) })
         }
@@ -371,13 +373,13 @@ Rectangle {
 
     // The one place a public account's deposit key is read and the deposit code built, for the
     // Bridge tab (accountInfoStore) and for answering lez.choose_deposit_account: the key
-    // commitment from the backend, checked to be 64 hex characters, and base58 of
+    // commitment from the root.backend, checked to be 64 hex characters, and base58 of
     // 01 00 00 + it (LEZ's DepositMetadata).
     QtObject {
         id: deposit
 
         function lookup(accountIdHex, onCommitment, onError) {
-            if (!root.backend) { onError(qsTr("Wallet backend unavailable.")); return }
+            if (!root.backend) { onError(qsTr("Wallet root.backend unavailable.")); return }
             logos.watch(root.backend.getPublicAccountKey(accountIdHex),
                 function (key) {
                     const commitment = String(key || "").trim().toLowerCase()
@@ -521,8 +523,8 @@ Rectangle {
         id: setLabelDialog
 
         onCheckAvailabilityRequested: (label) => {
-            if (!backend) return
-            logos.watch(backend.checkLabelAvailable(label),
+            if (!root.backend) return
+            logos.watch(root.backend.checkLabelAvailable(label),
                 function(available) {
                     // The user may have kept typing while this round-trip was in
                     // flight — only apply the result if it still matches the
@@ -543,11 +545,11 @@ Rectangle {
         }
 
         onSaveRequested: (accountId, isPublic, label) => {
-            if (!backend) {
-                setLabelDialog.reportSaveError(qsTr("Wallet backend unavailable."))
+            if (!root.backend) {
+                setLabelDialog.reportSaveError(qsTr("Wallet root.backend unavailable."))
                 return
             }
-            logos.watch(backend.addLabel(label, accountId, isPublic),
+            logos.watch(root.backend.addLabel(label, accountId, isPublic),
                 function(errorMessage) {
                     // The dialog may have been reopened for a different account while
                     // this round-trip was in flight — only apply the result if it's
@@ -583,7 +585,7 @@ Rectangle {
 
     // ---- The LEZ app's frame: title, network and wallet chips, tabs -----------
 
-    // createNew()'s failure in words: the backend's error_code, or the sentence it sent.
+    // createNew()'s failure in words: the root.backend's error_code, or the sentence it sent.
     function createErrorText(result) {
         switch (result.error_code) {
         case "bad_channel": return qsTr("The deposit channel is 64 hex characters, or leave it empty.")
@@ -592,7 +594,7 @@ Rectangle {
         }
     }
 
-    // The open wallet's network (the backend's networkKey), in words; "" with no wallet open.
+    // The open wallet's network (the root.backend's networkKey), in words; "" with no wallet open.
     function networkNameOf(key) {
         switch (key) {
         case "testnet": return qsTr("Testnet")
@@ -626,7 +628,7 @@ Rectangle {
     }
 
     // A private send's proof keeps lez_core busy for minutes. It doesn't answer the height
-    // poll meanwhile, which the backend reads as "can't reach the sequencer": not a fault. While
+    // poll meanwhile, which the root.backend reads as "can't reach the sequencer": not a fault. While
     // the proof runs, and for a short while after (the next poll clears it), no sync problem
     // shows and the wallet chip says Proving.
     property bool walletProving: false
@@ -640,7 +642,7 @@ Rectangle {
         interval: 30000
         onTriggered: root.proofGrace = false
     }
-    // The backend's syncProblem code, in words ("" for none).
+    // The root.backend's syncProblem code, in words ("" for none).
     function syncProblemText(code) {
         if (!root.backend) return ""
         switch (code) {
@@ -653,6 +655,7 @@ Rectangle {
     readonly property string syncProblemShown: root.proofGrace || !root.backend ? "" : root.syncProblemText(root.backend.syncProblem)
 
     component WalletChip: LogosBadge {
+        id: walletChip
         readonly property bool problem: root.syncProblemShown.length > 0
         // A few blocks behind is normal between polls: only a real catch-up reads as syncing.
         readonly property bool syncing: root.backend !== null && root.backend.currentBlockHeight > 0
@@ -672,7 +675,7 @@ Rectangle {
             visible: walletChipHover.hovered
             delay: 400
             placement: LogosToolTip.Bottom
-            text: problem ? root.syncProblemShown
+            text: walletChip.problem ? root.syncProblemShown
                 : root.walletProving ? qsTr("Making the proof for your private send. The wallet syncs again when it's done.")
                 : qsTr("Scanned block %1 of %2").arg(root.backend ? root.backend.lastSyncedBlock : 0)
                                                 .arg(root.backend ? root.backend.currentBlockHeight : 0)
@@ -811,20 +814,20 @@ Rectangle {
             OnboardingView {
                 id: onboarding
 
-                devnetUrl: backend ? backend.devnetUrl : ""
-                testnetUrl: backend ? backend.testnetUrl : ""
-                localhostUrl: backend ? backend.localhostUrl : ""
+                devnetUrl: root.backend ? root.backend.devnetUrl : ""
+                testnetUrl: root.backend ? root.backend.testnetUrl : ""
+                localhostUrl: root.backend ? root.backend.localhostUrl : ""
                 // A saved wallet: the home screen asks for its password; "I already have a
                 // wallet" starts from its paths.
                 savedWallet: d.needsPassword
-                savedConfigPath: backend ? backend.configPath : ""
-                savedStoragePath: backend ? backend.storagePath : ""
+                savedConfigPath: root.backend ? root.backend.configPath : ""
+                savedStoragePath: root.backend ? root.backend.storagePath : ""
 
                 onUnlockWallet: function(password) {
-                    if (!backend) return
+                    if (!root.backend) return
                     onboarding.unlockBusy = true
                     // "" on success, the reason otherwise; a wrong password stays on the home screen.
-                    logos.watch(backend.unlockSaved(password),
+                    logos.watch(root.backend.unlockSaved(password),
                         function(errorMessage) {
                             onboarding.unlockBusy = false
                             if (errorMessage) onboarding.unlockFailed(errorMessage)
@@ -837,8 +840,8 @@ Rectangle {
                     )
                 }
                 onDefaultPathsWanted: {
-                    if (!backend) return
-                    logos.watch(backend.defaultWalletFiles(),
+                    if (!root.backend) return
+                    logos.watch(root.backend.defaultWalletFiles(),
                         function(files) {
                             if (files && files.length === 2) onboarding.offerDefaultPaths(files[0], files[1])
                         },
@@ -846,11 +849,11 @@ Rectangle {
                 }
 
                 onCreateWallet: function(password, sequencerUrl, depositChannelId) {
-                    if (!backend) return
+                    if (!root.backend) return
                     onboarding.createError = ""
                     onboarding.busyMessage = qsTr("Creating your wallet…")
                     onboarding.busy = true
-                    logos.watch(backend.createNew(password, sequencerUrl, depositChannelId),
+                    logos.watch(root.backend.createNew(password, sequencerUrl, depositChannelId),
                         function(raw) {
                             onboarding.busy = false
                             var result = {}
@@ -877,12 +880,12 @@ Rectangle {
                 }
 
                 onOpenWallet: function(configPath, storagePath, password) {
-                    if (!backend) return
+                    if (!root.backend) return
                     onboarding.openError = ""
                     onboarding.busyMessage = qsTr("Opening your wallet…")
                     onboarding.busy = true
                     // Empty string on success, human-readable message otherwise.
-                    logos.watch(backend.openExisting(configPath, storagePath, password),
+                    logos.watch(root.backend.openExisting(configPath, storagePath, password),
                         function(errorMessage) {
                             onboarding.busy = false
                             if (errorMessage)
@@ -912,24 +915,24 @@ Rectangle {
                 page: root.currentTab
                 networkKey: root.networkKey
                 networkName: root.networkNameOf(root.networkKey)
-                storagePath: backend ? backend.storagePath : ""
+                storagePath: root.backend ? root.backend.storagePath : ""
                 accountModel: root.accountModel
                 publicAccountModel: root.publicAccountModel
                 privateAccountModel: root.privateAccountModel
-                lastSyncedBlock: backend ? backend.lastSyncedBlock : 0
-                currentBlockHeight: backend ? backend.currentBlockHeight : 0
+                lastSyncedBlock: root.backend ? root.backend.lastSyncedBlock : 0
+                currentBlockHeight: root.backend ? root.backend.currentBlockHeight : 0
                 onTabRequested: (key) => root.currentTab = key
                 Connections {
                     target: root
                     function onTabReselected(key) { if (key === "balance") dashboardView.openAccountId = "" }
                 }
-                sequencerAddr: backend ? backend.sequencerAddr : ""
+                sequencerAddr: root.backend ? root.backend.sequencerAddr : ""
                 channelId: root.backend ? root.backend.depositChannelId : ""
                 channelSaveError: d.channelSaveError
                 onDepositChannelSaveRequested: (channelIdHex) => {
-                    if (!backend) return
+                    if (!root.backend) return
                     d.channelSaveError = ""
-                    logos.watch(backend.setDepositChannel(channelIdHex),
+                    logos.watch(root.backend.setDepositChannel(channelIdHex),
                         function (code) {
                             d.channelSaveError = code === "" ? ""
                                 : code === "bad_channel" ? qsTr("A channel ID is 64 hex characters.")
@@ -948,30 +951,30 @@ Rectangle {
                 creatingPublicAccount: d.creatingPublicAccount
                 creatingPrivateAccount: d.creatingPrivateAccount
                 onCreatePublicAccountRequested: {
-                    if (!backend) { console.warn("backend is null"); return }
+                    if (!root.backend) { console.warn("root.backend is null"); return }
                     if (d.creatingPublicAccount) return
                     d.publicCountAtCreate = d.countOf(root.publicAccountModel)
                     d.publicCreateTicks = 0
                     d.creatingPublicAccount = true
-                    // accountModel updates via NOTIFY when the backend's refreshAccounts()
+                    // accountModel updates via NOTIFY when the root.backend's refreshAccounts()
                     // runs after creation.
-                    logos.watch(backend.createAccountPublic(),
+                    logos.watch(root.backend.createAccountPublic(),
                         function(accountId) { if (!accountId) d.createFailed(true, "") },
                         function(error) { d.createFailed(true, error) })
                 }
                 onCreatePrivateAccountRequested: {
-                    if (!backend) { console.warn("backend is null"); return }
+                    if (!root.backend) { console.warn("root.backend is null"); return }
                     if (d.creatingPrivateAccount) return
                     d.privateCountAtCreate = d.countOf(root.privateAccountModel)
                     d.privateCreateTicks = 0
                     d.creatingPrivateAccount = true
-                    logos.watch(backend.createAccountPrivate(),
+                    logos.watch(root.backend.createAccountPrivate(),
                         function(accountId) { if (!accountId) d.createFailed(false, "") },
                         function(error) { d.createFailed(false, error) })
                 }
                 onFetchBalancesRequested: {
-                    if (!backend) { console.warn("backend is null"); return }
-                    backend.refreshBalances()  // void slot, fire-and-forget
+                    if (!root.backend) { console.warn("root.backend is null"); return }
+                    root.backend.refreshBalances()  // void slot, fire-and-forget
                 }
                 onTransferPublicRequested: (fromId, toAddress, amount) =>
                     sendFlow.begin(dashboardView, "transferPublic", [fromId, toAddress, amount], false)
