@@ -24,6 +24,8 @@
 
 namespace {
 constexpr int POLL_INTERVAL_MS = 15000;
+// A balance that didn't load is read again this much later.
+constexpr int BALANCE_RETRY_MS = 3000;
     const char SETTINGS_ORG[] = "Logos";
     const char SETTINGS_APP[] = "ExecutionZoneWalletUI";
     const char CONFIG_PATH_KEY[] = "configPath";
@@ -169,9 +171,17 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     setIsStartupResolved(false);
     QTimer::singleShot(0, this, [this]() { resolveStartup(0); });
 
-    // Save wallet when app quits; host may not call destructors so this is best-effort.
+    // On quit: stop polling first, so no tick runs against a lez_core that is shutting down
+    // (and holds the window behind the IPC timeout), then save. The host may not call
+    // destructors, so this is best-effort.
     connect(qApp, &QCoreApplication::aboutToQuit, this,
-            [this]() { saveWallet(); }, Qt::DirectConnection);
+            [this]() {
+                if (m_pollTimer)
+                    m_pollTimer->stop();
+                if (m_balanceRetry)
+                    m_balanceRetry->stop();
+                saveWallet();
+            }, Qt::DirectConnection);
 }
 
 LEZWalletBackend::~LEZWalletBackend()
@@ -380,10 +390,22 @@ void LEZWalletBackend::updateBalances()
         else
             anyFailed = true;
     }
-    if (anyFailed)
-        QTimer::singleShot(3000, this, &LEZWalletBackend::updateBalances);
-    else
-        saveWallet();
+    // A failed read is tried again in 3 s, by one timer: the 15 s poll calls this too, so a
+    // retry per call would start a new endless chain on every tick while the sequencer is
+    // down. Restarting the one timer keeps a single retry pending.
+    if (anyFailed) {
+        if (!m_balanceRetry) {
+            m_balanceRetry = new QTimer(this);
+            m_balanceRetry->setSingleShot(true);
+            m_balanceRetry->setInterval(BALANCE_RETRY_MS);
+            connect(m_balanceRetry, &QTimer::timeout, this, &LEZWalletBackend::updateBalances);
+        }
+        m_balanceRetry->start();
+        return;
+    }
+    if (m_balanceRetry)
+        m_balanceRetry->stop();
+    saveWallet();
 }
 
 void LEZWalletBackend::fetchAndUpdateBlockHeights()
