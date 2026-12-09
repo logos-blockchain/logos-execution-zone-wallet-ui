@@ -92,7 +92,7 @@ Item {
                         objectName: "lezAccountPageName"
                         // Its own width, so the row stays as wide as its content and centres;
                         // a long name elides before it pushes the tag out.
-                        Layout.maximumWidth: Math.max(0, column.width - 120)
+                        Layout.maximumWidth: Math.max(0, column.width - kindTag.implicitWidth - Theme.spacing.small)
                         text: root.row ? (root.row.name || qsTr("Account %1").arg(Format.shortenHead(root.address))) : ""
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
@@ -100,6 +100,7 @@ Item {
                         font.weight: Theme.typography.weightBold
                     }
                     LogosText {
+                        id: kindTag
                         text: root.isPublic ? qsTr("Public") : qsTr("Private")
                         color: Theme.palette.textSecondary
                         font.weight: Theme.typography.weightBold
@@ -114,30 +115,37 @@ Item {
                     color: Theme.palette.primary
                     font.pixelSize: Theme.typography.titleText
                 }
-                // Send first and strongest; then the account's own secondary actions.
-                RowLayout {
-                    Layout.fillWidth: false
-                    Layout.alignment: Qt.AlignHCenter
+                // Send, the main action, and the account's own secondary one: one row while they
+                // fit, stacked full width on a phone (Send last, where the thumb is).
+                LogosButtonRow {
+                    objectName: "lezAccountPageActions"
+                    Layout.fillWidth: true
                     Layout.topMargin: Theme.spacing.small
                     Layout.bottomMargin: renameButton.named ? 0 : Theme.spacing.large
-                    spacing: Theme.spacing.small
-                    LogosButton {
-                        objectName: "lezAccountPageSend"
-                        Layout.preferredWidth: 200
-                        variant: LogosButton.Variant.Primary
-                        text: qsTr("Send")
-                        onClicked: root.sendRequested(root.row.accountId, root.isPublic)
-                    }
-                    // The core adds names and can't change or remove one, and an account's name is
-                    // all of its names joined: so a named account can't be renamed from here yet.
-                    LogosButton {
-                        id: renameButton
-                        objectName: "lezAccountPageRename"
-                        readonly property bool named: !!root.row && root.row.name.length > 0
-                        enabled: !named
-                        text: named ? qsTr("Rename") : qsTr("Name")
-                        onClicked: root.labelRequested(root.row.accountId, root.isPublic)
-                    }
+                    alignment: Qt.AlignHCenter
+                    // The page column is at most 560 wide, which the row would take for a phone:
+                    // stack only when the two don't fit side by side.
+                    stackOnPhone: false
+                    // The core adds names and can't change or remove one, and an account's name
+                    // is all of its names joined: so a named account can't be renamed from here yet.
+                    leftActions: [
+                        LogosButton {
+                            id: renameButton
+                            objectName: "lezAccountPageRename"
+                            readonly property bool named: !!root.row && root.row.name.length > 0
+                            enabled: !named
+                            text: named ? qsTr("Rename") : qsTr("Name")
+                            onClicked: root.labelRequested(root.row.accountId, root.isPublic)
+                        }
+                    ]
+                    rightActions: [
+                        LogosButton {
+                            objectName: "lezAccountPageSend"
+                            variant: LogosButton.Variant.Primary
+                            text: qsTr("Send")
+                            onClicked: root.sendRequested(root.row.accountId, root.isPublic)
+                        }
+                    ]
                 }
                 // Why Rename is off, said on the page rather than only in a tooltip.
                 LogosText {
