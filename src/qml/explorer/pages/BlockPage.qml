@@ -6,6 +6,7 @@ import Logos.Controls
 import Logos.Layouts
 import Logos.Theme
 import "../components"
+import "../Labels.js" as Labels
 
 // One block: its header, then its transactions.
 Item {
@@ -40,20 +41,24 @@ Item {
             width: scroll.availableWidth
             spacing: Theme.spacing.medium
 
-            ExSectionHeader { title: qsTr("Block #%1").arg(page.blockId) }
-
             LogosText {
-                visible: !page.loaded
-                text: qsTr("Loading…")
-                color: Theme.palette.textMuted
-                font.pixelSize: Theme.typography.secondaryText
+                text: qsTr("Block #%1").arg(page.blockId)
+                font.pixelSize: Theme.typography.titleText
+                font.weight: Theme.typography.weightBold
             }
 
-            LogosText {
+            LogosStateView {
+                Layout.fillWidth: true
+                visible: !page.loaded
+                kind: LogosStateView.Loading
+                title: qsTr("Loading the block…")
+            }
+            LogosStateView {
+                objectName: "lezExplorerBlockNotFound"
+                Layout.fillWidth: true
                 visible: page.loaded && !d.found
-                text: qsTr("Block not found.")
-                color: Theme.palette.textMuted
-                font.pixelSize: Theme.typography.secondaryText
+                title: qsTr("Block not found")
+                message: qsTr("The Explorer has no block #%1 yet.").arg(page.blockId)
             }
 
             LogosGroupBox {
@@ -61,72 +66,90 @@ Item {
                 Layout.fillWidth: true
                 visible: page.loaded && d.found
 
-                ColumnLayout {
+                // Labels beside the values on a wide page, above them on a narrow one. Read-only
+                // details, not a form to fill in: as wide as the box.
+                LogosFormLayout {
                     width: parent.width
-                    spacing: Theme.spacing.medium
+                    maximumWidth: width
 
-                    ExInfoRow { label: qsTr("Block ID"); value: String(page.block.blockId !== undefined ? page.block.blockId : "") }
-                    ExInfoRow { label: qsTr("Hash"); value: page.block.hash || ""; mono: true; copyable: true }
-
-                    // The previous hash links to the previous block.
                     LogosFormField {
-                        id: previousField
-                        Layout.fillWidth: true
+                        label: qsTr("Block ID")
+                        LogosText {
+                            text: String(page.block.blockId !== undefined ? page.block.blockId : "")
+                        }
+                    }
+                    LogosFormField {
+                        label: qsTr("Hash")
+                        CopyableValue {
+                            objectName: "lezExplorerBlockHash"
+                            value: page.block.hash || ""
+                        }
+                    }
+                    // The previous hash, and a link to the previous block (none before the first).
+                    LogosFormField {
                         label: qsTr("Previous Hash")
-                        labelBeside: width >= Theme.breakpoints.tablet
-                        RowLayout {
-                            spacing: Theme.spacing.small
-                            ExMonoText {
-                                objectName: "lezExplorerPreviousBlock"
+                        ColumnLayout {
+                            spacing: Theme.spacing.tiny
+                            CopyableValue {
                                 Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignTop
-                                text: page.block.prevBlockHash || ""
-                                color: d.hasPrevious ? Theme.palette.primary : Theme.palette.text
-                                font.underline: d.hasPrevious && prevHover.hovered
-                                HoverHandler { id: prevHover; enabled: d.hasPrevious; cursorShape: Qt.PointingHandCursor }
-                                TapHandler {
-                                    enabled: d.hasPrevious
-                                    onTapped: page.blockOpened(Number(page.blockId) - 1)
-                                }
-                            }
-                            LogosCopyButton {
-                                Layout.alignment: Qt.AlignTop
-                                visible: (page.block.prevBlockHash || "").length > 0
                                 value: page.block.prevBlockHash || ""
-                                Accessible.name: qsTr("Copy %1").arg(previousField.label)
+                            }
+                            LogosLink {
+                                objectName: "lezExplorerPreviousBlock"
+                                visible: d.hasPrevious
+                                text: qsTr("Block #%1").arg(Number(page.blockId) - 1)
+                                onActivated: page.blockOpened(Number(page.blockId) - 1)
                             }
                         }
                     }
-
-                    ExInfoRow { label: qsTr("Timestamp"); value: page.block.timestampText || "" }
-
                     LogosFormField {
-                        Layout.fillWidth: true
+                        label: qsTr("Timestamp")
+                        LogosText {
+                            text: page.block.timestampText || ""
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                    LogosFormField {
                         label: qsTr("Status")
-                        labelBeside: width >= Theme.breakpoints.tablet
                         RowLayout {
-                            ExStatusBadge { status: page.block.status || "Pending" }
+                            LogosBadge {
+                                text: Labels.blockStatus(page.block.status)
+                                color: Labels.blockStatusColor(page.block.status, Theme.palette)
+                            }
                             Item { Layout.fillWidth: true }
                         }
                     }
-
-                    ExInfoRow { label: qsTr("Transactions"); value: String(page.block.txCount !== undefined ? page.block.txCount : 0) }
+                    LogosFormField {
+                        label: qsTr("Transactions")
+                        LogosText {
+                            text: String(page.block.txCount !== undefined ? page.block.txCount : 0)
+                        }
+                    }
                 }
             }
 
-            ExSectionHeader {
+            LogosText {
                 visible: page.loaded && d.transactions.length > 0
-                title: qsTr("Transactions (%1)").arg(d.transactions.length)
+                text: qsTr("Transactions (%1)").arg(d.transactions.length)
+                font.pixelSize: Theme.typography.titleText
+                font.weight: Theme.typography.weightBold
             }
 
-            Repeater {
-                model: d.transactions
-                delegate: ExTxRow {
-                    id: txRow
-                    required property var modelData
-                    Layout.fillWidth: true
-                    tx: txRow.modelData
-                    onClicked: page.txOpened(txRow.modelData.hash)
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                Repeater {
+                    model: d.transactions
+                    delegate: LogosListRow {
+                        id: txRow
+                        required property var modelData
+                        Layout.fillWidth: true
+                        title: qsTr("%1 transaction").arg(Labels.txType(txRow.modelData.type))
+                        subtitle: txRow.modelData.hash || ""
+                        subtitleElide: Text.ElideMiddle
+                        showChevron: true
+                        onClicked: page.txOpened(txRow.modelData.hash)
+                    }
                 }
             }
         }

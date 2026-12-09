@@ -6,6 +6,7 @@ import Logos.Controls
 import Logos.Layouts
 import Logos.Theme
 import "../components"
+import "../Labels.js" as Labels
 import "../../Units.js" as Units
 
 // One transaction, by type: public (program, message, fee caps) or privacy-preserving
@@ -68,52 +69,44 @@ Item {
             width: scroll.availableWidth
             spacing: Theme.spacing.medium
 
-            ExSectionHeader { title: qsTr("Transaction Details") }
-
             LogosText {
+                text: qsTr("Transaction Details")
+                font.pixelSize: Theme.typography.titleText
+                font.weight: Theme.typography.weightBold
+            }
+
+            LogosStateView {
+                Layout.fillWidth: true
                 visible: !page.loaded
-                text: qsTr("Loading…")
-                color: Theme.palette.textMuted
-                font.pixelSize: Theme.typography.secondaryText
+                kind: LogosStateView.Loading
+                title: qsTr("Loading the transaction…")
             }
             // Still asking (see the Timer above): say so, so nobody reloads by hand.
-            RowLayout {
+            LogosStateView {
                 objectName: "explorerTxWaiting"
                 Layout.fillWidth: true
                 visible: d.waitingForBlock
-                spacing: Theme.spacing.small
-                LogosSpinner {
-                    Layout.preferredWidth: 20
-                    Layout.preferredHeight: 20
-                    running: d.waitingForBlock
-                }
-                LogosText {
-                    Layout.fillWidth: true
-                    text: qsTr("Waiting for a block to include it… (checking every 5 s)")
-                    wrapMode: Text.WordWrap
-                    color: Theme.palette.textMuted
-                    font.pixelSize: Theme.typography.secondaryText
-                }
+                kind: LogosStateView.Loading
+                title: qsTr("Not in a block yet")
+                message: qsTr("LEZ makes a block about once a minute. Checking again every 5 s.")
             }
             // Three minutes without it. The Explorer can't tell a transaction no block has
             // included yet from one that doesn't exist, so it says both, and offers a retry.
-            LogosText {
+            LogosStateView {
                 objectName: "explorerTxNotFound"
                 Layout.fillWidth: true
                 visible: page.loaded && !d.found && !d.waitingForBlock
-                text: qsTr("Not in a block yet, or doesn't exist.")
-                wrapMode: Text.WordWrap
-                color: Theme.palette.textMuted
-                font.pixelSize: Theme.typography.secondaryText
-            }
-            LogosButton {
-                objectName: "explorerTxRetry"
-                visible: page.loaded && !d.found && !d.waitingForBlock
-                text: qsTr("Check again")
-                onClicked: {
-                    d.tries = 0
-                    page.retryRequested()
-                }
+                title: qsTr("Not in a block yet, or doesn't exist")
+                rightActions: [
+                    LogosButton {
+                        objectName: "explorerTxRetry"
+                        text: qsTr("Check again")
+                        onClicked: {
+                            d.tries = 0
+                            page.retryRequested()
+                        }
+                    }
+                ]
             }
 
             LogosGroupBox {
@@ -121,56 +114,74 @@ Item {
                 Layout.fillWidth: true
                 visible: page.loaded && d.found
 
-                ColumnLayout {
+                // Labels beside the values on a wide page, above them on a narrow one. Read-only
+                // details, not a form to fill in: as wide as the box.
+                LogosFormLayout {
                     width: parent.width
-                    spacing: Theme.spacing.medium
+                    maximumWidth: width
 
-                    ExInfoRow { label: qsTr("Hash"); value: page.tx.hash || ""; mono: true; copyable: true }
                     LogosFormField {
-                        Layout.fillWidth: true
+                        label: qsTr("Hash")
+                        CopyableValue {
+                            objectName: "lezExplorerTxHash"
+                            value: page.tx.hash || ""
+                        }
+                    }
+                    LogosFormField {
                         label: qsTr("Type")
-                        labelBeside: width >= Theme.breakpoints.tablet
                         RowLayout {
-                            ExTxTypeBadge { type: d.txType || "Public" }
+                            LogosBadge {
+                                text: Labels.txType(d.txType)
+                                color: Labels.txTypeColor(d.txType, Theme.palette)
+                            }
                             Item { Layout.fillWidth: true }
                         }
                     }
 
                     // Public.
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.isPublic
-                        label: qsTr("Program Account"); value: page.tx.programAccountId || ""; mono: true; copyable: true
+                        label: qsTr("Program Account")
+                        CopyableValue { value: page.tx.programAccountId || "" }
                     }
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.isPublic
                         label: qsTr("Message")
-                        value: page.tx.message ? page.tx.message : qsTr("(empty)")
-                        mono: !!page.tx.message
-                        copyable: !!page.tx.message
+                        CopyableValue {
+                            visible: !!page.tx.message
+                            value: page.tx.message || ""
+                        }
+                        LogosText {
+                            visible: !page.tx.message
+                            text: qsTr("(empty)")
+                            color: Theme.palette.textMuted
+                        }
                     }
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.isPublic || d.isPrivate
                         label: qsTr("Signatures")
-                        value: String(page.tx.signatureCount !== undefined ? page.tx.signatureCount : 0)
+                        LogosText { text: String(page.tx.signatureCount !== undefined ? page.tx.signatureCount : 0) }
                     }
 
                     // Privacy-preserving. Each private action bundles a nullifier, root,
                     // commitment and encrypted post-state.
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.isPrivate
                         label: qsTr("Private Actions")
-                        value: String(page.tx.privateActionsCount !== undefined ? page.tx.privateActionsCount : 0)
+                        LogosText { text: String(page.tx.privateActionsCount !== undefined ? page.tx.privateActionsCount : 0) }
                     }
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.isPrivate
                         label: qsTr("Proof Size")
-                        value: qsTr("%1 bytes").arg(page.tx.proofSizeBytes !== undefined ? page.tx.proofSizeBytes : 0)
+                        LogosText { text: qsTr("%1 bytes").arg(page.tx.proofSizeBytes !== undefined ? page.tx.proofSizeBytes : 0) }
                     }
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.isPrivate
                         label: qsTr("Validity Window")
-                        value: "[" + (page.tx.validityWindowStart !== undefined ? page.tx.validityWindowStart : 0)
-                               + ", " + (page.tx.validityWindowEnd !== undefined ? page.tx.validityWindowEnd : 0) + ")"
+                        LogosText {
+                            text: "[" + (page.tx.validityWindowStart !== undefined ? page.tx.validityWindowStart : 0)
+                                  + ", " + (page.tx.validityWindowEnd !== undefined ? page.tx.validityWindowEnd : 0) + ")"
+                        }
                     }
                 }
             }
@@ -183,31 +194,35 @@ Item {
                 visible: page.loaded && d.isPublic
                 title: qsTr("Fee Declaration")
 
-                ColumnLayout {
+                LogosFormLayout {
                     width: parent.width
-                    spacing: Theme.spacing.medium
+                    maximumWidth: width
 
                     LogosText {
                         visible: !d.hasFee
                         text: qsTr("Fee-exempt (system transaction)")
+                        wrapMode: Text.Wrap
                         color: Theme.palette.textMuted
-                        font.pixelSize: Theme.typography.secondaryText
                     }
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.hasFee
-                        label: qsTr("Payer"); value: d.fee("payer"); mono: true; copyable: true
+                        label: qsTr("Payer")
+                        CopyableValue { value: d.fee("payer") }
                     }
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.hasFee
-                        label: qsTr("Gas Limit"); value: d.fee("gasLimit")
+                        label: qsTr("Gas Limit")
+                        LogosText { text: d.fee("gasLimit") }
                     }
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.hasFee
-                        label: qsTr("Tip"); value: Units.format(String(d.fee("tip"))) || d.fee("tip")
+                        label: qsTr("Tip")
+                        LogosText { text: Units.format(d.fee("tip")) || d.fee("tip") }
                     }
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.hasFee
-                        label: qsTr("Max Fee"); value: Units.format(String(d.fee("maxFee"))) || d.fee("maxFee")
+                        label: qsTr("Max Fee")
+                        LogosText { text: Units.format(d.fee("maxFee")) || d.fee("maxFee") }
                     }
                 }
             }
@@ -220,45 +235,59 @@ Item {
                 visible: page.loaded && d.isPrivate
                 title: qsTr("Fee")
 
-                ColumnLayout {
+                LogosFormLayout {
                     width: parent.width
-                    spacing: Theme.spacing.medium
+                    maximumWidth: width
 
                     LogosText {
                         visible: !d.hasFee
                         text: qsTr("No fee declared")
+                        wrapMode: Text.Wrap
                         color: Theme.palette.textMuted
-                        font.pixelSize: Theme.typography.secondaryText
                     }
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.hasFee
-                        label: qsTr("Paid"); value: qsTr("In proof (private)")
+                        label: qsTr("Paid")
+                        LogosText { text: qsTr("In proof (private)") }
                     }
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.fee("refundTo").length > 0
-                        label: qsTr("Refund To"); value: d.fee("refundTo"); mono: true; copyable: true
+                        label: qsTr("Refund To")
+                        CopyableValue { value: d.fee("refundTo") }
                     }
-                    ExInfoRow {
+                    LogosFormField {
                         visible: d.hasFee
                         label: qsTr("Fallback Action")
-                        value: page.tx.fee && page.tx.fee.hasFallback ? qsTr("Yes") : qsTr("No")
+                        LogosText { text: page.tx.fee && page.tx.fee.hasFallback ? qsTr("Yes") : qsTr("No") }
                     }
                 }
             }
 
-            ExSectionHeader {
+            LogosText {
                 visible: page.loaded && d.accounts.length > 0
-                title: qsTr("Accounts (%1)").arg(d.accounts.length)
+                text: qsTr("Accounts (%1)").arg(d.accounts.length)
+                font.pixelSize: Theme.typography.titleText
+                font.weight: Theme.typography.weightBold
             }
 
-            Repeater {
-                model: d.accounts
-                delegate: ExAccountRow {
-                    id: accountRow
-                    required property var modelData
-                    Layout.fillWidth: true
-                    account: accountRow.modelData
-                    onClicked: page.accountOpened(accountRow.modelData.accountId)
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                Repeater {
+                    model: d.accounts
+                    delegate: LogosListRow {
+                        id: accountRow
+                        required property var modelData
+                        Layout.fillWidth: true
+                        title: qsTr("Account")
+                        subtitle: accountRow.modelData.accountId || ""
+                        subtitleElide: Text.ElideMiddle
+                        caption: Labels.accountDetails(accountRow.modelData)
+                        value: accountRow.modelData.balance !== undefined
+                               ? (Units.format(String(accountRow.modelData.balance)) || String(accountRow.modelData.balance)) : ""
+                        showChevron: true
+                        onClicked: page.accountOpened(accountRow.modelData.accountId)
+                    }
                 }
             }
         }

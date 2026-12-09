@@ -4,7 +4,8 @@ import QtQuick
 import QtQuick.Layouts
 import Logos.Controls
 import Logos.Theme
-import "../components"
+import "../Labels.js" as Labels
+import "../../Units.js" as Units
 
 // What a search found: blocks, transactions and accounts, each a list.
 Item {
@@ -38,61 +39,98 @@ Item {
             width: scroll.availableWidth
             spacing: Theme.spacing.medium
 
-            ExSectionHeader { title: qsTr("Search Results") }
+            LogosText {
+                text: qsTr("Search Results")
+                font.pixelSize: Theme.typography.titleText
+                font.weight: Theme.typography.weightBold
+            }
+
+            LogosStateView {
+                objectName: "lezExplorerNoResults"
+                Layout.fillWidth: true
+                visible: d.total === 0
+                title: qsTr("No results")
+                message: page.query.length > 0 ? qsTr("Nothing matches \"%1\".").arg(page.query) : ""
+            }
 
             LogosText {
-                objectName: "lezExplorerNoResults"
-                visible: d.total === 0
-                text: page.query.length > 0 ? qsTr("No results for \"%1\".").arg(page.query) : qsTr("No results.")
-                color: Theme.palette.textMuted
-                font.pixelSize: Theme.typography.secondaryText
-            }
-
-            ExSectionHeader {
                 visible: d.blocks.length > 0
-                title: qsTr("Blocks (%1)").arg(d.blocks.length)
+                text: qsTr("Blocks (%1)").arg(d.blocks.length)
                 font.pixelSize: Theme.typography.subtitleText
+                font.weight: Theme.typography.weightBold
             }
-            Repeater {
-                model: d.blocks
-                delegate: ExBlockRow {
-                    id: blockRow
-                    required property var modelData
-                    Layout.fillWidth: true
-                    block: blockRow.modelData
-                    onClicked: page.blockOpened(blockRow.modelData.blockId)
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                Repeater {
+                    model: d.blocks
+                    delegate: LogosListRow {
+                        id: blockRow
+                        required property var modelData
+                        Layout.fillWidth: true
+                        title: qsTr("Block #%1").arg(blockRow.modelData.blockId !== undefined ? blockRow.modelData.blockId : "?")
+                        subtitle: blockRow.modelData.hash || ""
+                        subtitleElide: Text.ElideMiddle
+                        caption: Labels.txCount(blockRow.modelData.txCount)
+                                 + (blockRow.modelData.timestampText ? "  ·  " + blockRow.modelData.timestampText : "")
+                        showChevron: true
+                        accessory: LogosBadge {
+                            text: Labels.blockStatus(blockRow.modelData.status)
+                            color: Labels.blockStatusColor(blockRow.modelData.status, Theme.palette)
+                        }
+                        onClicked: page.blockOpened(blockRow.modelData.blockId)
+                    }
                 }
             }
 
-            ExSectionHeader {
+            LogosText {
                 visible: d.transactions.length > 0
-                title: qsTr("Transactions (%1)").arg(d.transactions.length)
+                text: qsTr("Transactions (%1)").arg(d.transactions.length)
                 font.pixelSize: Theme.typography.subtitleText
+                font.weight: Theme.typography.weightBold
             }
-            Repeater {
-                model: d.transactions
-                delegate: ExTxRow {
-                    id: txRow
-                    required property var modelData
-                    Layout.fillWidth: true
-                    tx: txRow.modelData
-                    onClicked: page.txOpened(txRow.modelData.hash)
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                Repeater {
+                    model: d.transactions
+                    delegate: LogosListRow {
+                        id: txRow
+                        required property var modelData
+                        Layout.fillWidth: true
+                        title: qsTr("%1 transaction").arg(Labels.txType(txRow.modelData.type))
+                        subtitle: txRow.modelData.hash || ""
+                        subtitleElide: Text.ElideMiddle
+                        showChevron: true
+                        onClicked: page.txOpened(txRow.modelData.hash)
+                    }
                 }
             }
 
-            ExSectionHeader {
+            LogosText {
                 visible: d.accounts.length > 0
-                title: qsTr("Accounts (%1)").arg(d.accounts.length)
+                text: qsTr("Accounts (%1)").arg(d.accounts.length)
                 font.pixelSize: Theme.typography.subtitleText
+                font.weight: Theme.typography.weightBold
             }
-            Repeater {
-                model: d.accounts
-                delegate: ExAccountRow {
-                    id: accountRow
-                    required property var modelData
-                    Layout.fillWidth: true
-                    account: accountRow.modelData
-                    onClicked: page.accountOpened(accountRow.modelData.accountId)
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                Repeater {
+                    model: d.accounts
+                    delegate: LogosListRow {
+                        id: accountRow
+                        required property var modelData
+                        Layout.fillWidth: true
+                        title: qsTr("Account")
+                        subtitle: accountRow.modelData.accountId || ""
+                        subtitleElide: Text.ElideMiddle
+                        caption: Labels.accountDetails(accountRow.modelData)
+                        value: accountRow.modelData.balance !== undefined
+                               ? (Units.format(String(accountRow.modelData.balance)) || String(accountRow.modelData.balance)) : ""
+                        showChevron: true
+                        onClicked: page.accountOpened(accountRow.modelData.accountId)
+                    }
                 }
             }
         }

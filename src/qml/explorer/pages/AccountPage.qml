@@ -3,8 +3,10 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Logos.Controls
+import Logos.Layouts
 import Logos.Theme
 import "../components"
+import "../Labels.js" as Labels
 import "../../Units.js" as Units
 
 // One account: its balance and nonce, its actor states, then its latest transactions.
@@ -41,19 +43,24 @@ Item {
             width: scroll.availableWidth
             spacing: Theme.spacing.medium
 
-            ExSectionHeader { title: qsTr("Account Details") }
-
             LogosText {
-                visible: !page.loaded
-                text: qsTr("Loading…")
-                color: Theme.palette.textMuted
-                font.pixelSize: Theme.typography.secondaryText
+                text: qsTr("Account Details")
+                font.pixelSize: Theme.typography.titleText
+                font.weight: Theme.typography.weightBold
             }
-            LogosText {
+
+            LogosStateView {
+                Layout.fillWidth: true
+                visible: !page.loaded
+                kind: LogosStateView.Loading
+                title: qsTr("Loading the account…")
+            }
+            LogosStateView {
+                objectName: "lezExplorerAccountNotFound"
+                Layout.fillWidth: true
                 visible: page.loaded && !d.found
-                text: qsTr("Account not found.")
-                color: Theme.palette.textMuted
-                font.pixelSize: Theme.typography.secondaryText
+                title: qsTr("Account not found")
+                message: qsTr("No transaction has touched this account yet.")
             }
 
             LogosGroupBox {
@@ -61,24 +68,39 @@ Item {
                 Layout.fillWidth: true
                 visible: page.loaded && d.found
 
-                ColumnLayout {
+                // Labels beside the values on a wide page, above them on a narrow one. Read-only
+                // details, not a form to fill in: as wide as the box.
+                LogosFormLayout {
                     width: parent.width
-                    spacing: Theme.spacing.medium
+                    maximumWidth: width
 
-                    ExInfoRow { label: qsTr("Account ID"); value: page.account.accountId || ""; mono: true; copyable: true }
-                    ExInfoRow {
-                        label: qsTr("Balance")
-                        value: page.account.balanceValid === false ? qsTr("Invalid encoding")
-                               : (Units.format(String(page.account.balance || "0")) || String(page.account.balance || "0"))
-                        valueColor: page.account.balanceValid === false ? Theme.palette.textMuted : Theme.palette.success
+                    LogosFormField {
+                        label: qsTr("Account ID")
+                        CopyableValue {
+                            objectName: "lezExplorerAccountId"
+                            value: page.account.accountId || ""
+                        }
                     }
-                    ExInfoRow { label: qsTr("Nonce"); value: page.account.nonce || "0" }
+                    LogosFormField {
+                        label: qsTr("Balance")
+                        LogosText {
+                            text: page.account.balanceValid === false ? qsTr("Invalid encoding")
+                                  : (Units.format(String(page.account.balance || "0")) || String(page.account.balance || "0"))
+                            color: page.account.balanceValid === false ? Theme.palette.textMuted : Theme.palette.success
+                        }
+                    }
+                    LogosFormField {
+                        label: qsTr("Nonce")
+                        LogosText { text: page.account.nonce || "0" }
+                    }
                 }
             }
 
-            ExSectionHeader {
+            LogosText {
                 visible: page.loaded && d.found
-                title: qsTr("Actor States (%1)").arg(d.actorStates.length)
+                text: qsTr("Actor States (%1)").arg(d.actorStates.length)
+                font.pixelSize: Theme.typography.titleText
+                font.weight: Theme.typography.weightBold
             }
 
             LogosText {
@@ -95,21 +117,29 @@ Item {
                     required property var modelData
                     Layout.fillWidth: true
 
-                    ColumnLayout {
+                    LogosFormLayout {
                         width: parent.width
-                        spacing: Theme.spacing.medium
-                        ExInfoRow { label: qsTr("Program Account"); value: actorState.modelData.programAccountId || ""; mono: true; copyable: true }
-                        ExInfoRow {
+                        maximumWidth: width
+
+                        LogosFormField {
+                            label: qsTr("Program Account")
+                            CopyableValue { value: actorState.modelData.programAccountId || "" }
+                        }
+                        LogosFormField {
                             label: qsTr("Data Size")
-                            value: qsTr("%1 bytes").arg(actorState.modelData.dataSizeBytes !== undefined ? actorState.modelData.dataSizeBytes : 0)
+                            LogosText {
+                                text: qsTr("%1 bytes").arg(actorState.modelData.dataSizeBytes !== undefined ? actorState.modelData.dataSizeBytes : 0)
+                            }
                         }
                     }
                 }
             }
 
-            ExSectionHeader {
+            LogosText {
                 visible: page.loaded && d.found
-                title: qsTr("Transaction History")
+                text: qsTr("Transaction History")
+                font.pixelSize: Theme.typography.titleText
+                font.weight: Theme.typography.weightBold
             }
 
             LogosText {
@@ -119,14 +149,21 @@ Item {
                 font.pixelSize: Theme.typography.secondaryText
             }
 
-            Repeater {
-                model: page.txs
-                delegate: ExTxRow {
-                    id: txRow
-                    required property var modelData
-                    Layout.fillWidth: true
-                    tx: txRow.modelData
-                    onClicked: page.txOpened(txRow.modelData.hash)
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                Repeater {
+                    model: page.txs
+                    delegate: LogosListRow {
+                        id: txRow
+                        required property var modelData
+                        Layout.fillWidth: true
+                        title: qsTr("%1 transaction").arg(Labels.txType(txRow.modelData.type))
+                        subtitle: txRow.modelData.hash || ""
+                        subtitleElide: Text.ElideMiddle
+                        showChevron: true
+                        onClicked: page.txOpened(txRow.modelData.hash)
+                    }
                 }
             }
         }

@@ -4,7 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import Logos.Controls
 import Logos.Theme
-import "../components"
+import "../Labels.js" as Labels
 
 // The Explorer's home: the recent blocks, newest first, and Load more.
 Item {
@@ -57,7 +57,11 @@ Item {
         anchors.fill: parent
         spacing: Theme.spacing.medium
 
-        ExSectionHeader { title: qsTr("Recent Blocks") }
+        LogosText {
+            text: qsTr("Recent Blocks")
+            font.pixelSize: Theme.typography.titleText
+            font.weight: Theme.typography.weightBold
+        }
 
         ListView {
             id: blockList
@@ -65,16 +69,24 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            spacing: Theme.spacing.small
             model: page.recentBlocks
 
-            delegate: ExBlockRow {
+            delegate: LogosListRow {
                 id: blockRow
                 required property var modelData
                 required property int index
                 objectName: "lezExplorerBlockRow" + blockRow.index
                 width: ListView.view.width
-                block: blockRow.modelData
+                title: qsTr("Block #%1").arg(blockRow.modelData.blockId !== undefined ? blockRow.modelData.blockId : "?")
+                subtitle: blockRow.modelData.hash || ""
+                subtitleElide: Text.ElideMiddle
+                caption: Labels.txCount(blockRow.modelData.txCount)
+                         + (blockRow.modelData.timestampText ? "  ·  " + blockRow.modelData.timestampText : "")
+                showChevron: true
+                accessory: LogosBadge {
+                    text: Labels.blockStatus(blockRow.modelData.status)
+                    color: Labels.blockStatusColor(blockRow.modelData.status, Theme.palette)
+                }
                 onClicked: page.blockOpened(blockRow.modelData.blockId)
             }
 
@@ -94,16 +106,11 @@ Item {
                 }
             }
 
-            LogosText {
+            LogosStateView {
                 objectName: "lezExplorerEmpty"
-                anchors.centerIn: parent
+                anchors.fill: parent
                 visible: blockList.count === 0
-                width: parent.width * 0.8
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                text: d.emptyText
-                color: Theme.palette.textMuted
-                font.pixelSize: Theme.typography.secondaryText
+                message: d.emptyText
             }
         }
     }
