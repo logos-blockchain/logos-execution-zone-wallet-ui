@@ -138,7 +138,7 @@ ColumnLayout {
                     objectName: "lezBridgeChannelUnknown"
                     visible: root.channelId.length === 0
                     color: Theme.palette.warning
-                    text: qsTr("This release knows the deposit channel for the testnet only, so it can't bridge into %1.").arg(root.networkName.length ? root.networkName : qsTr("this network"))
+                    text: qsTr("No deposit channel is set for %1, so bridging in is off. Set it in Settings.").arg(root.networkName.length ? root.networkName : qsTr("this network"))
                 }
                 Hint {
                     visible: !d.onTestnet

@@ -10,9 +10,24 @@ import Logos.Layouts
 ColumnLayout {
     id: root
 
+    property string networkKey: ""
     property string networkName: ""
     property string sequencerAddr: ""
     property string storagePath: ""
+    // The deposit channel (64 hex, "" if unknown), and why the last Save of one didn't go through.
+    property string channelId: ""
+    property string channelSaveError: ""
+
+    // Local / Custom: save this deposit channel for the wallet's sequencer (64 hex, "" clears it).
+    signal depositChannelSaveRequested(string channelIdHex)
+
+    QtObject {
+        id: d
+        // A preset's channel ships with the release; any other sequencer's is the person's to set.
+        readonly property bool channelEditable: root.networkKey === "local" || root.networkKey === "custom"
+        readonly property string typed: channelField.text.trim()
+        readonly property bool typedValid: typed.length === 0 || /^[0-9a-fA-F]{64}$/.test(typed)
+    }
 
     spacing: Theme.spacing.large
 
@@ -53,6 +68,40 @@ ColumnLayout {
         help: qsTr("The sequencer this wallet talks to.")
         Value {
             value: root.sequencerAddr
+        }
+    }
+
+    LogosFormField {
+        objectName: "lezSettingsChannel"
+        Layout.fillWidth: true
+        label: qsTr("Deposit channel")
+        help: d.channelEditable
+              ? qsTr("The channel this sequencer posts to on the Logos Blockchain. Bridging in is off until it is set.")
+              : qsTr("Where a deposit into this wallet goes on the Logos Blockchain. It comes with the app for %1.")
+                    .arg(root.networkName.length > 0 ? root.networkName : qsTr("this network"))
+        error: !d.typedValid ? qsTr("A channel ID is 64 hex characters.") : root.channelSaveError
+
+        Value {
+            visible: !d.channelEditable
+            value: root.channelId
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: d.channelEditable
+            spacing: Theme.spacing.small
+            LogosTextField {
+                id: channelField
+                objectName: "lezSettingsChannelField"
+                Layout.fillWidth: true
+                text: root.channelId
+                placeholderText: qsTr("64 hex characters")
+            }
+            LogosButton {
+                objectName: "lezSettingsChannelSave"
+                text: qsTr("Save")
+                enabled: d.typedValid && d.typed.toLowerCase() !== root.channelId
+                onClicked: root.depositChannelSaveRequested(d.typed)
+            }
         }
     }
 

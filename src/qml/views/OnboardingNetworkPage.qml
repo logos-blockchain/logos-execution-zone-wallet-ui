@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Layouts
 
 // Step 2: which sequencer the wallet talks to. Its own screen because the
 // answer is written into the wallet's config at creation — after this step it
@@ -27,9 +28,17 @@ ColumnLayout {
         default:          return customUrlField.text.trim()
         }
     }
-    readonly property bool valid: sequencerUrl.length > 0
+    // A sequencer that isn't a preset has no deposit channel the release knows: the person can
+    // give it here (64 hex), or later in Settings. Empty leaves bridging in off.
+    readonly property bool asksChannel: choice === "localhost" || choice === "custom"
+    readonly property string channelText: asksChannel ? channelField.text.trim() : ""
+    readonly property bool channelValid: channelText.length === 0 || /^[0-9a-fA-F]{64}$/.test(channelText)
+    readonly property string depositChannelId: channelValid ? channelText.toLowerCase() : ""
+    readonly property bool valid: sequencerUrl.length > 0 && channelValid
 
-    readonly property string hint: valid ? "" : qsTr("Enter a sequencer URL to continue")
+    readonly property string hint: sequencerUrl.length === 0 ? qsTr("Enter a sequencer URL to continue")
+                                 : !channelValid ? qsTr("The deposit channel is 64 hex characters, or leave it empty")
+                                 : ""
 
     spacing: Theme.spacing.medium
 
@@ -93,6 +102,23 @@ ColumnLayout {
             visible: root.choice === "custom"
             placeholderText: qsTr("Sequencer URL, e.g. https://sequencer.example:3040")
             onVisibleChanged: if (visible) forceActiveFocus()
+        }
+    }
+
+    LogosFormField {
+        objectName: "lezCreateChannelBlock"
+        Layout.fillWidth: true
+        visible: root.asksChannel
+        label: qsTr("Deposit channel (optional)")
+        help: qsTr("The channel this sequencer posts to on the Logos Blockchain. Without it, "
+                   + "bridging in stays off; you can set it later in Settings.")
+        error: root.channelValid ? "" : qsTr("A channel ID is 64 hex characters.")
+
+        LogosTextField {
+            id: channelField
+            objectName: "lezCreateChannelField"
+            Layout.fillWidth: true
+            placeholderText: qsTr("64 hex characters")
         }
     }
 

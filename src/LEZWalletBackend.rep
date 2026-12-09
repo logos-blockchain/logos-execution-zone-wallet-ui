@@ -51,7 +51,13 @@ class LEZWalletBackend
 
     SLOT(QString bridgeWithdraw(QString fromHex, QString bedrockAccountPkHex, QString amountStr, QString feeParamsJson, bool dryRun))
 
-    SLOT(QString createNew(QString password, QString sequencerAddr))
+    // depositChannelId: for a sequencer that isn't a preset, the channel its deposits name (64 hex,
+    // or "" to leave bridging in off); ignored for a preset, which has its own.
+    SLOT(QString createNew(QString password, QString sequencerAddr, QString depositChannelId))
+    // Set the deposit channel for the open wallet's sequencer when it isn't a preset (Local,
+    // Custom): 64 hex, or "" to clear it. "" on success, else "preset" (the network's channel
+    // ships with the release), "bad_channel" (not 64 hex) or "no_wallet".
+    SLOT(QString setDepositChannel(QString channelIdHex))
     SLOT(QString openExisting(QString configPath, QString storagePath, QString password))
     // Open the saved wallet: "" when it opened or when it can't be opened at all (then the
     // saved location is forgotten and a notice says why), else the reason to show on the form.

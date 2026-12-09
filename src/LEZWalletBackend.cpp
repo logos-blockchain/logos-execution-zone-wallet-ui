@@ -13,6 +13,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
@@ -124,6 +125,16 @@ constexpr int BALANCE_RETRY_MS = 3000;
         return QDir(base).filePath(QStringLiteral("lez_wallet"));
     }
 
+    // Deposit channels the person set, by sequencer (Local, Custom).
+    const char DEPOSIT_CHANNELS_GROUP[] = "depositChannels";
+
+    // A channel id as a deposit names it: 64 hex, lowercase; "" for anything else.
+    QString normalizedChannel(const QString& value) {
+        static const QRegularExpression hex64(QStringLiteral("^[0-9a-fA-F]{64}$"));
+        const QString v = value.trimmed();
+        return hex64.match(v).hasMatch() ? v.toLower() : QString();
+    }
+
     // A sequencer URL as the presets are compared: trimmed, without trailing slashes.
     QString bareUrl(QString url) {
         url = url.trimmed();
@@ -142,6 +153,15 @@ constexpr int BALANCE_RETRY_MS = 3000;
         return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
     }
     QString createFailed(const QString& error)    { return createResult(false, QStringLiteral("error"), error); }
+    // A failure the view words itself (see the .rep): a code, and the folder it is about.
+    QString createFailedCode(const QString& code, const QString& folder = QString()) {
+        QJsonObject obj;
+        obj[QStringLiteral("success")] = false;
+        obj[QStringLiteral("error_code")] = code;
+        if (!folder.isEmpty())
+            obj[QStringLiteral("folder")] = folder;
+        return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    }
     QString createSucceeded(const QString& words) { return createResult(true, QStringLiteral("mnemonic"), words); }
 }
 
@@ -453,15 +473,51 @@ void LEZWalletBackend::refreshSequencerAddr()
     } else if (a == bareUrl(QString::fromLatin1(DEVNET_URL))) {
         key = QStringLiteral("devnet");
         channel = QString::fromLatin1(DEVNET_CHANNEL_ID);
-    } else if (a == bareUrl(QString::fromLatin1(LOCALHOST_URL))) {
-        key = QStringLiteral("local");
     } else {
-        key = QStringLiteral("custom");
+        // Not a preset: the channel the person set for this sequencer, if any.
+        key = a == bareUrl(QString::fromLatin1(LOCALHOST_URL)) ? QStringLiteral("local")
+                                                               : QStringLiteral("custom");
+        channel = savedDepositChannel(a);
     }
     if (networkKey() != key)
         setNetworkKey(key);
     if (depositChannelId() != channel)
         setDepositChannelId(channel);
+}
+
+QString LEZWalletBackend::savedDepositChannel(const QString& sequencerAddr) const
+{
+    QSettings s(SETTINGS_ORG, SETTINGS_APP);
+    s.beginGroup(QLatin1String(DEPOSIT_CHANNELS_GROUP));
+    return normalizedChannel(
+        s.value(QString::fromLatin1(QUrl::toPercentEncoding(bareUrl(sequencerAddr)))).toString());
+}
+
+void LEZWalletBackend::saveDepositChannel(const QString& sequencerAddr, const QString& channelIdHex)
+{
+    QSettings s(SETTINGS_ORG, SETTINGS_APP);
+    s.beginGroup(QLatin1String(DEPOSIT_CHANNELS_GROUP));
+    const QString key = QString::fromLatin1(QUrl::toPercentEncoding(bareUrl(sequencerAddr)));
+    if (channelIdHex.isEmpty())
+        s.remove(key);
+    else
+        s.setValue(key, channelIdHex);
+}
+
+QString LEZWalletBackend::setDepositChannel(QString channelIdHex)
+{
+    const QString addr = m_logos->lez_core.get_sequencer_addr();
+    if (addr.isEmpty())
+        return QStringLiteral("no_wallet");
+    refreshSequencerAddr();
+    if (networkKey() == QLatin1String("testnet") || networkKey() == QLatin1String("devnet"))
+        return QStringLiteral("preset");
+    const QString channel = normalizedChannel(channelIdHex);
+    if (channel.isEmpty() && !channelIdHex.trimmed().isEmpty())
+        return QStringLiteral("bad_channel");
+    saveDepositChannel(addr, channel);
+    refreshSequencerAddr();
+    return QString();
 }
 
 QString LEZWalletBackend::createAccountPublic()
@@ -624,8 +680,13 @@ void LEZWalletBackend::applySequencerAddrToConfig(const QString& configPath, con
         file.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
 }
 
-QString LEZWalletBackend::createNew(QString password, QString sequencerAddr)
+QString LEZWalletBackend::createNew(QString password, QString sequencerAddr, QString depositChannelId)
 {
+    // Checked before anything is written: a channel that isn't 64 hex is refused, not dropped.
+    const QString channel = normalizedChannel(depositChannelId);
+    if (channel.isEmpty() && !depositChannelId.trimmed().isEmpty())
+        return createFailedCode(QStringLiteral("bad_channel"));
+
     const QString defaultDir = defaultWalletDir();
     if (defaultDir.isEmpty())
         return createFailed(tr("Could not reach the wallet module. Please try again."));
@@ -685,6 +746,11 @@ QString LEZWalletBackend::createNew(QString password, QString sequencerAddr)
 
     persistConfigPath(localConfigPath);
     persistStoragePath(localStoragePath);
+    // Only for a sequencer that isn't a preset: a preset's channel ships with the release.
+    const QString b = bareUrl(sequencerAddr);
+    if (!channel.isEmpty() && b != bareUrl(QString::fromLatin1(TESTNET_URL))
+        && b != bareUrl(QString::fromLatin1(DEVNET_URL)))
+        saveDepositChannel(sequencerAddr, channel);
     finishOpeningWallet();
     return createSucceeded(mnemonic);
 }

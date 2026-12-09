@@ -48,7 +48,8 @@ public slots:
     QString transferShieldedOwned(QString fromHex, QString toHex, QString amountStr, QString feeParamsJson, bool dryRun) override;
     QString transferDeshielded(QString fromHex, QString toHex, QString amountStr, QString feeParamsJson, bool dryRun) override;
     QString bridgeWithdraw(QString fromHex, QString bedrockAccountPkHex, QString amountStr, QString feeParamsJson, bool dryRun) override;
-    QString createNew(QString password, QString sequencerAddr) override;
+    QString createNew(QString password, QString sequencerAddr, QString depositChannelId) override;
+    QString setDepositChannel(QString channelIdHex) override;
     QString openExisting(QString configPath, QString storagePath, QString password) override;
     QString unlockSaved(QString password) override;
     QStringList defaultWalletFiles() override;
@@ -80,6 +81,9 @@ private:
 
     void updateBalances();
     void refreshSequencerAddr();
+    // The channel the person set for a sequencer that isn't a preset, "" if none.
+    QString savedDepositChannel(const QString& sequencerAddr) const;
+    void saveDepositChannel(const QString& sequencerAddr, const QString& channelIdHex);
     void saveWallet();
     void finishOpeningWallet();
 

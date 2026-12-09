@@ -23,7 +23,8 @@ ColumnLayout {
     property string savedStoragePath: ""
     property bool unlockBusy: false
 
-    signal createWallet(string password, string sequencerUrl)
+    // depositChannelId: for Local or Custom, the channel the person gave (64 hex), else "".
+    signal createWallet(string password, string sequencerUrl, string depositChannelId)
     signal openWallet(string configPath, string storagePath, string password)
     signal mnemonicAcknowledged()
     signal unlockWallet(string password)
@@ -309,7 +310,8 @@ ColumnLayout {
                 objectName: "lezOnboardingPasswordStep"
                 errorMessage: d.step === "password" ? root.createError : ""
                 onErrorRaised: (message) => root.createError = message
-                onSubmitted: (password) => root.createWallet(password, networkStep.sequencerUrl)
+                onSubmitted: (password) => root.createWallet(password, networkStep.sequencerUrl,
+                                                              networkStep.depositChannelId)
             }
 
             RecoveryPhrasePage {

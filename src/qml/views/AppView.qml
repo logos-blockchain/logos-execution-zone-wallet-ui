@@ -41,8 +41,10 @@ Item {
     property string networkKey: ""
     property string networkName: ""
     property string storagePath: ""
-    // The LEZ channel on the Logos Blockchain this wallet's sequencer posts to (hex).
+    // The LEZ channel on the Logos Blockchain this wallet's sequencer posts to (hex), "" if unknown.
     property string channelId: ""
+    // Why the last Save of a deposit channel in Settings didn't go through, "" if it did.
+    property string channelSaveError: ""
     // Public accounts by account id (hex): { commitment, initialKey, onChain }, as the top view
     // learns them (ask with accountInfoWanted).
     property var accountInfo: ({})
@@ -68,6 +70,8 @@ Item {
     signal bridgeInRequested(string accountIdHex)
     // A tab the page wants shown, e.g. Send from an account's page.
     signal tabRequested(string key)
+    // Settings: the deposit channel for a network that isn't a preset (64 hex, or "" to clear).
+    signal depositChannelSaveRequested(string channelIdHex)
     // A dry run of a send, for the Send form's fee: answer with feeEstimated(ticket, result).
     signal feeEstimateRequested(int ticket, string slotName, var slotArgs, string feeParamsJson)
 
@@ -231,7 +235,11 @@ Item {
 
                 SettingsView {
                     Layout.fillWidth: true
+                    networkKey: root.networkKey
                     networkName: root.networkName
+                    channelId: root.channelId
+                    channelSaveError: root.channelSaveError
+                    onDepositChannelSaveRequested: (channelIdHex) => root.depositChannelSaveRequested(channelIdHex)
                     sequencerAddr: root.sequencerAddr
                     storagePath: root.storagePath
                 }

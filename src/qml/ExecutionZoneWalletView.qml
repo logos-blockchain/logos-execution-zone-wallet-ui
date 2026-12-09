@@ -138,6 +138,9 @@ Rectangle {
             stackView.replace(target)
         }
 
+        // Why the last Save of a deposit channel in Settings didn't go through, "" if it did.
+        property string channelSaveError: ""
+
         property string noticeMessage: ""
         property int noticeSeverity: LogosNotice.Error
         function showNotice(severity, message) {
@@ -312,15 +315,17 @@ Rectangle {
     // rather than guessed.
     function depositTargetOf(accountIdHex, commitment) {
         if (!/^[0-9a-f]{64}$/.test(commitment)) return null
+        // No channel, no target: a deposit without one goes wherever the Blockchain app's
+        // own channel points, which on any network but its own never arrives here.
+        const channel = root.backend ? root.backend.depositChannelId : ""
+        if (!/^[0-9a-f]{64}$/.test(channel)) return null
         const target = {
             account_id: Base58.encode(accountIdHex),
             account_id_hex: accountIdHex,
             key_commitment_hex: commitment,
             deposit_code: deposit.code(commitment)
         }
-        const channel = root.backend ? root.backend.depositChannelId : ""
-        if (channel.length > 0)
-            target.channel_id = channel
+        target.channel_id = channel
         if (root.backend && root.backend.sequencerAddr.length > 0)
             target.sequencer = root.backend.sequencerAddr
         return target
@@ -441,6 +446,17 @@ Rectangle {
             if (expired()) { drop(); return }
             if (requestId.length === 0 || !root.ready || !d.isWalletOpen || receiveDepositDialog.opened)
                 return
+            // The wallet is open but its network has no deposit channel: refuse rather than
+            // answer without one, and say where to set it.
+            if (!root.backend || root.backend.depositChannelId.length === 0) {
+                const asker = requester
+                finish(requestId, false, undefined, "unavailable")
+                d.showNotice(LogosNotice.Warning,
+                             qsTr("%1 asked for an account to deposit into, but no deposit channel is set for %2. Set it in Settings, then try again.")
+                                 .arg(asker.length > 0 ? asker : qsTr("An app"))
+                                 .arg(root.networkNameOf(root.networkKey) || qsTr("this network")))
+                return
+            }
             receiveDepositDialog.requesterName = requester
             receiveDepositDialog.open()
         }
@@ -458,7 +474,12 @@ Rectangle {
             deposit.lookup(accountIdHex,
                 function (commitment) {
                     if (reqId !== requestId) return  // replaced or expired while the key was looked up
-                    finish(reqId, true, root.depositTargetOf(accountIdHex, commitment), "")
+                    const target = root.depositTargetOf(accountIdHex, commitment)
+                    if (!target) {
+                        receiveDepositDialog.fail(qsTr("No deposit channel is set for this network. Set it in Settings."))
+                        return
+                    }
+                    finish(reqId, true, target, "")
                     receiveDepositDialog.finish()
                 },
                 function (message) {
@@ -561,6 +582,14 @@ Rectangle {
     }
 
     // ---- The LEZ app's frame: title, network and wallet chips, tabs -----------
+
+    // createNew()'s failure in words: the backend's error_code, or the sentence it sent.
+    function createErrorText(result) {
+        switch (result.error_code) {
+        case "bad_channel": return qsTr("The deposit channel is 64 hex characters, or leave it empty.")
+        default:            return result.error || qsTr("Failed to create wallet.")
+        }
+    }
 
     // The open wallet's network (the backend's networkKey), in words; "" with no wallet open.
     function networkNameOf(key) {
@@ -805,12 +834,12 @@ Rectangle {
                         function(error) {})
                 }
 
-                onCreateWallet: function(password, sequencerUrl) {
+                onCreateWallet: function(password, sequencerUrl, depositChannelId) {
                     if (!backend) return
                     onboarding.createError = ""
                     onboarding.busyMessage = qsTr("Creating your wallet…")
                     onboarding.busy = true
-                    logos.watch(backend.createNew(password, sequencerUrl),
+                    logos.watch(backend.createNew(password, sequencerUrl, depositChannelId),
                         function(raw) {
                             onboarding.busy = false
                             var result = {}
@@ -822,7 +851,7 @@ Rectangle {
                                 return
                             }
                             if (!result.success) {
-                                onboarding.createError = result.error || qsTr("Failed to create wallet.")
+                                onboarding.createError = root.createErrorText(result)
                                 d.updateStack(d.isWalletOpen)
                                 return
                             }
@@ -885,6 +914,19 @@ Rectangle {
                 }
                 sequencerAddr: backend ? backend.sequencerAddr : ""
                 channelId: root.backend ? root.backend.depositChannelId : ""
+                channelSaveError: d.channelSaveError
+                onDepositChannelSaveRequested: (channelIdHex) => {
+                    if (!backend) return
+                    d.channelSaveError = ""
+                    logos.watch(backend.setDepositChannel(channelIdHex),
+                        function (code) {
+                            d.channelSaveError = code === "" ? ""
+                                : code === "bad_channel" ? qsTr("A channel ID is 64 hex characters.")
+                                : code === "preset" ? qsTr("This network's channel comes with the app.")
+                                : qsTr("Open a wallet first.")
+                        },
+                        function (error) { d.channelSaveError = qsTr("Error: %1").arg(error) })
+                }
                 accountInfo: accountInfoStore.entries
                 bridgeInNote: bridgeIn.note
                 bridgeInNoteIsError: bridgeIn.noteIsError
