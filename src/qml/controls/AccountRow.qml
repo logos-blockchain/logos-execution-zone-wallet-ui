@@ -68,7 +68,7 @@ Rectangle {
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: Math.ceil(implicitWidth)
                     Layout.maximumWidth: Math.ceil(implicitWidth)
-                    text: root.name || ("Account " + Format.shortenHead(root.address))
+                    text: root.name || qsTr("Account %1").arg(Format.shortenHead(root.address))
                     textFormat: Text.PlainText
                     font.bold: true
                     elide: Text.ElideRight
@@ -145,8 +145,8 @@ Rectangle {
                     Layout.minimumWidth: 0
                     Layout.maximumWidth: Math.ceil(implicitWidth)
                     elide: Text.ElideRight
-                    text: "Npk " + Format.shortenMiddle(root.keys.nullifier_public_key || "")
-                          + " · Vpk " + Format.shortenMiddle(root.keys.viewing_public_key || "")
+                    text: qsTr("Npk %1 · Vpk %2").arg(Format.shortenMiddle(root.keys.nullifier_public_key || ""))
+                                                    .arg(Format.shortenMiddle(root.keys.viewing_public_key || ""))
                     textFormat: Text.PlainText
                     font.family: Theme.typography.mono
                     font.pixelSize: Theme.typography.secondaryText

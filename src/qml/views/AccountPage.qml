@@ -137,7 +137,7 @@ Item {
                         // Its own width, so the row stays as wide as its content and centres;
                         // a long name elides before it pushes the tag out.
                         Layout.maximumWidth: Math.max(0, column.width - 120)
-                        text: root.row ? (root.row.name || ("Account " + Format.shortenHead(root.address))) : ""
+                        text: root.row ? (root.row.name || qsTr("Account %1").arg(Format.shortenHead(root.address))) : ""
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         font.pixelSize: Theme.typography.titleText
@@ -306,8 +306,8 @@ Item {
                         Layout.maximumWidth: Math.ceil(implicitWidth)
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        text: "Npk " + Format.shortenMiddle(root.keys.nullifier_public_key || "")
-                              + " · Vpk " + Format.shortenMiddle(root.keys.viewing_public_key || "")
+                        text: qsTr("Npk %1 · Vpk %2").arg(Format.shortenMiddle(root.keys.nullifier_public_key || ""))
+                                                        .arg(Format.shortenMiddle(root.keys.viewing_public_key || ""))
                         textFormat: Text.PlainText
                         font.family: Theme.typography.mono
                         font.pixelSize: Theme.typography.secondaryText
