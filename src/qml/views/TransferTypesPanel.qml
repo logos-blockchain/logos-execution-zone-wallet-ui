@@ -121,9 +121,12 @@ Item {
         property bool awaitingResult: false   // this form sent, and the result isn't in yet
         property string estimateError: ""
         // The wallet's error code when the estimate failed: 12 insufficient funds, 21 can't
-        // cover the fee, 26 would revert. Those stop Send; anything else (a network hiccup)
-        // doesn't, the send itself says what happened.
+        // cover the fee, 26 would revert, each said in plain words. Send waits for a clean
+        // estimate whatever the code; a failed one is tried again with the 15 s refresh, so a
+        // network hiccup clears by itself.
         property int estimateCode: 0
+        // The last estimate for the form as it is failed (and is retried by the refresh).
+        readonly property bool estimateFailed: estimate === null && (estimateError.length > 0 || estimateCode !== 0)
         // The wallet's own words for a failed estimate, before they are put plainly.
         property string estimateDetail: ""
         // LEZ v0.4.1: the first public transfer to an account the chain has never seen must
@@ -299,7 +302,8 @@ Item {
             return
         }
         var key = JSON.stringify([req.slot, req.args, d.feeParamsJson()])
-        if (quiet && d.estimate !== null) d.refreshing = true
+        // A refresh keeps what is shown, a fee or the last failure, until the answer is in.
+        if (quiet && (d.estimate !== null || d.estimateFailed)) d.refreshing = true
         else d.estimating = true
         var finish = function (res) {
             var now = d.currentRequest()
@@ -324,13 +328,14 @@ Item {
         }
     }
 
-    // Fees move with every block: refresh what is shown, like other wallets do.
+    // Fees move with every block: refresh what is shown, like other wallets do. A failed
+    // estimate is tried again on the same clock, so Send comes back without an edit.
     Timer {
         id: feeRefreshTimer
         interval: 15000
         repeat: true
-        running: !!root.estimateFee && d.estimate !== null && !d.estimating && !d.refreshing
-                 && !root.transferPending && root.visible
+        running: !!root.estimateFee && (d.estimate !== null || d.estimateFailed)
+                 && !d.estimating && !d.refreshing && !root.transferPending && root.visible
         onTriggered: root.runEstimate(true)
     }
 
