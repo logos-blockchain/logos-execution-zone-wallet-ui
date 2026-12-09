@@ -120,7 +120,7 @@ Rectangle {
             d.showNotice(LogosNotice.Error, isPublic ? qsTr("Couldn't create a public account. Try again in a moment.")
                                                      : qsTr("Couldn't create a private account. Try again in a moment."))
         }
-        // Until this is true the root.backend has not finished deciding whether there
+        // Until this is true the backend has not finished deciding whether there
         // is a wallet to open, so "not open" carries no information yet.
         readonly property bool isStartupResolved: root.backend !== null && root.backend.isStartupResolved
         // A saved wallet waits for its password before it can open.
@@ -158,7 +158,7 @@ Rectangle {
     }
 
     // A notice raised at startup (saved files gone, a wallet that can't be read) can come before
-    // the view is connected: show what the root.backend holds once it is ready.
+    // the view is connected: show what the backend holds once it is ready.
     onReadyChanged: {
         receiveDeposit.show()
         if (!ready) return
@@ -184,7 +184,7 @@ Rectangle {
 
     color: Theme.palette.background
 
-    // Dry runs for the Send form's inline fee: the same root.backend slot a send would use, with
+    // Dry runs for the Send form's inline fee: the same backend slot a send would use, with
     // dryRun set. Every request is answered; the form drops answers it no longer needs, so an
     // estimate and a Max running at once can't swallow each other's answer.
     QtObject {
@@ -221,7 +221,7 @@ Rectangle {
         id: sendFlow
 
         property var dashboard: null
-        // The root.backend slot and its (from, to, amount) arguments.
+        // The backend slot and its (from, to, amount) arguments.
         property string slot: ""
         property var args: []
         // Whether the real send generates a proof, which takes a while.
@@ -388,7 +388,7 @@ Rectangle {
 
     // The one place a public account's deposit key is read and the deposit code built, for the
     // Bridge tab (accountInfoStore) and for answering lez.choose_deposit_account: the key
-    // commitment from the root.backend, checked to be 64 hex characters, and base58 of
+    // commitment from the backend, checked to be 64 hex characters, and base58 of
     // 01 00 00 + it (LEZ's DepositMetadata).
     QtObject {
         id: deposit
@@ -604,7 +604,7 @@ Rectangle {
 
     // ---- The LEZ app's frame: title, network and wallet chips, tabs -----------
 
-    // createNew()'s failure in words: the root.backend's error_code, or the sentence it sent.
+    // createNew()'s failure in words: the backend's error_code, or the sentence it sent.
     function createErrorText(result) {
         switch (result.error_code) {
         case "bad_channel": return qsTr("The deposit channel is 64 hex characters, or leave it empty.")
@@ -613,7 +613,7 @@ Rectangle {
         }
     }
 
-    // The open wallet's network (the root.backend's networkKey), in words; "" with no wallet open.
+    // The open wallet's network (the backend's networkKey), in words; "" with no wallet open.
     function networkNameOf(key) {
         switch (key) {
         case "testnet": return qsTr("Testnet")
@@ -647,7 +647,7 @@ Rectangle {
     }
 
     // A private send's proof keeps lez_core busy for minutes. It doesn't answer the height
-    // poll meanwhile, which the root.backend reads as "can't reach the sequencer": not a fault. While
+    // poll meanwhile, which the backend reads as "can't reach the sequencer": not a fault. While
     // the proof runs, and for a short while after (the next poll clears it), no sync problem
     // shows and the wallet chip says Proving.
     property bool walletProving: false
@@ -661,7 +661,7 @@ Rectangle {
         interval: 30000
         onTriggered: root.proofGrace = false
     }
-    // The root.backend's syncProblem code, in words ("" for none).
+    // The backend's syncProblem code, in words ("" for none).
     function syncProblemText(code) {
         if (!root.backend) return ""
         switch (code) {
@@ -975,7 +975,7 @@ Rectangle {
                     d.publicCountAtCreate = d.countOf(root.publicAccountModel)
                     d.publicCreateTicks = 0
                     d.creatingPublicAccount = true
-                    // accountModel updates via NOTIFY when the root.backend's refreshAccounts()
+                    // accountModel updates via NOTIFY when the backend's refreshAccounts()
                     // runs after creation.
                     logos.watch(root.backend.createAccountPublic(),
                         function(accountId) { if (!accountId) d.createFailed(true, "") },
