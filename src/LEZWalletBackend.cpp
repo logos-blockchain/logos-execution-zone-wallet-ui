@@ -43,8 +43,13 @@ constexpr int BALANCE_RETRY_MS = 3000;
     const char DEVNET_URL[] = LEZ_DEVNET_SEQUENCER;
     const char DEVNET_CHANNEL_ID[] = LEZ_DEVNET_CHANNEL_ID;
     const char LOCALHOST_URL[] = "http://127.0.0.1:3040";
-    // The devnet's indexer, on the sequencers' host (LEZ v0.4.0-rc3 devnet announcement).
-    constexpr int DEVNET_INDEXER_PORT = 8779;
+    // The network's indexer the Explorer reads from, from metadata.json; "" when it has none
+    // (then the Explorer follows the network's channel through the local Blockchain node).
+    const char TESTNET_INDEXER[] = LEZ_TESTNET_INDEXER;
+    const char DEVNET_INDEXER[] = LEZ_DEVNET_INDEXER;
+    // The sequencer of the wallet last opened: the Explorer reads that network until a wallet
+    // says otherwise.
+    const char LAST_SEQUENCER_KEY[] = "lastSequencer";
     const int WALLET_FFI_SUCCESS = 0;
     // wallet_ffi_open: the storage did not decrypt (wrong password, or a damaged file).
     const int WALLET_FFI_WRONG_PASSWORD = 25;
@@ -206,12 +211,21 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     setIsStartupResolved(false);
     QTimer::singleShot(0, this, [this]() { resolveStartup(0); });
 
-    // The Explorer tab: works with no wallet open; owns the read-only sequencer.
+    // The Explorer tab: works with no wallet open; owns the read-only follower. It reads the
+    // network of the wallet last used (testnet before any), and follows the open wallet's once
+    // one is open (refreshSequencerAddr): never a network the wallet isn't on.
     m_explorer = new ExplorerService(m_logos, this);
     connect(m_explorer, &ExplorerService::stateChanged, this, &LEZWalletBackend::forwardExplorerState);
-    connect(m_explorer, &ExplorerService::error, this, &LEZWalletBackend::explorerError);
+    connect(m_explorer, &ExplorerService::pageLoaded, this, &LEZWalletBackend::explorerPageLoaded);
+    connect(m_explorer, &ExplorerService::searchAnswered, this, &LEZWalletBackend::explorerSearchAnswered);
+    connect(m_explorer, &ExplorerService::settingsAnswered, this, &LEZWalletBackend::explorerSettingsAnswered);
     forwardExplorerState();
-    QTimer::singleShot(0, this, [this]() { m_explorer->start(); });
+    QTimer::singleShot(0, this, [this]() {
+        m_explorer->start();
+        const QString last = QSettings(SETTINGS_ORG, SETTINGS_APP).value(LAST_SEQUENCER_KEY).toString();
+        if (m_explorer->networkKey().isEmpty())
+            m_explorer->setNetwork(explorerNetworkFor(last.isEmpty() ? QString::fromLatin1(TESTNET_URL) : last));
+    });
 
     // On quit: stop polling first, so no tick runs against a lez_core that is shutting down
     // (and holds the window behind the IPC timeout), then save. The host may not call
@@ -229,6 +243,9 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
 LEZWalletBackend::~LEZWalletBackend()
 {
     saveWallet();
+    // The app's window closed: lez_core stays up, so stop the follower this app started rather
+    // than leave it syncing for nobody. Before m_logos goes, as the call goes through it.
+    m_explorer->shutdown();
     delete m_logos;
 }
 
@@ -470,20 +487,6 @@ void LEZWalletBackend::refreshSequencerAddr()
     if (sequencerAddr() != addr)
         setSequencerAddr(addr);
 
-    // The Explorer reads from the network's indexer when it has one we know of; the
-    // in-app sequencer can't start yet (logos-execution-zone-module#80). Devnet only for
-    // now: testnet's indexer address comes with the v0.4 launch.
-    QString indexer;
-    const QUrl seq(addr), devnet(QString::fromLatin1(DEVNET_URL));
-    if (!addr.isEmpty() && seq.host() == devnet.host()) {
-        QUrl idx;
-        idx.setScheme(seq.scheme());
-        idx.setHost(seq.host());
-        idx.setPort(DEVNET_INDEXER_PORT);
-        indexer = idx.toString();
-    }
-    m_explorer->setIndexerUrl(indexer);
-
     // The network is the preset whose sequencer this is; the deposit channel is that preset's.
     // Any other sequencer's channel isn't guessed: "" means unknown.
     const QString a = bareUrl(addr);
@@ -507,6 +510,37 @@ void LEZWalletBackend::refreshSequencerAddr()
         setNetworkKey(key);
     if (depositChannelId() != channel)
         setDepositChannelId(channel);
+
+    // The Explorer reads the open wallet's network, and the next launch starts there too.
+    if (!a.isEmpty()) {
+        QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(LAST_SEQUENCER_KEY, a);
+        m_explorer->setNetwork(explorerNetworkFor(a));
+    }
+}
+
+// The Explorer's source for a sequencer: the network's indexer when metadata.json names one,
+// else its channel (testnet's and devnet's from metadata.json; for Local and Custom the deposit
+// channel set in Settings), else none. The follower reads the channel through the local
+// Blockchain node, so a channel on a network with an indexer isn't used.
+ExplorerService::Network LEZWalletBackend::explorerNetworkFor(const QString& sequencerAddr) const
+{
+    const QString a = bareUrl(sequencerAddr);
+    ExplorerService::Network n;
+    if (a.isEmpty())
+        return n;
+    if (a == bareUrl(QString::fromLatin1(TESTNET_URL))) {
+        n.key = QStringLiteral("testnet");
+        n.channelId = QString::fromLatin1(TESTNET_CHANNEL_ID);
+        n.indexerUrl = QString::fromLatin1(TESTNET_INDEXER);
+    } else if (a == bareUrl(QString::fromLatin1(DEVNET_URL))) {
+        n.key = QStringLiteral("devnet");
+        n.channelId = QString::fromLatin1(DEVNET_CHANNEL_ID);
+        n.indexerUrl = QString::fromLatin1(DEVNET_INDEXER);
+    } else {
+        n.key = a == bareUrl(QString::fromLatin1(LOCALHOST_URL)) ? QStringLiteral("local") : QStringLiteral("custom");
+        n.channelId = savedDepositChannel(a);
+    }
+    return n;
 }
 
 QString LEZWalletBackend::savedDepositChannel(const QString& sequencerAddr) const
@@ -993,25 +1027,19 @@ void LEZWalletBackend::lookForDefaultWallet()
 
 void LEZWalletBackend::forwardExplorerState()
 {
+    setExplorerNetworkKey(m_explorer->networkKey());
+    setExplorerSource(m_explorer->source());
+    setExplorerChannelId(m_explorer->channelId());
+    setExplorerIndexerUrl(m_explorer->indexerUrl());
     setExplorerRecentBlocks(m_explorer->recentBlocks());
     setExplorerChainHeight(m_explorer->chainHeight());
-    setExplorerConnectionStatus(m_explorer->connectionStatus());
     setExplorerSyncStatus(m_explorer->syncStatus());
     setExplorerConfigText(m_explorer->configText());
     setExplorerDefaultConfig(m_explorer->defaultConfig());
-    setExplorerIndexerUrl(m_explorer->indexerUrl());
 }
 
-bool LEZWalletBackend::explorerApplyConfigJson(QString json) { return m_explorer->applyConfigJson(json); }
-bool LEZWalletBackend::explorerResetSequencerCache() { return m_explorer->resetSequencerCache(); }
-void LEZWalletBackend::explorerRefreshBlocks() { m_explorer->refreshBlocks(); }
+void LEZWalletBackend::explorerApplyConfigJson(QString json) { m_explorer->applyConfigJson(json); }
+void LEZWalletBackend::explorerResetSequencerCache() { m_explorer->resetSequencerCache(); }
 void LEZWalletBackend::explorerLoadMoreBlocks() { m_explorer->loadMoreBlocks(); }
-QVariantMap LEZWalletBackend::explorerGetBlockById(QString id) { return m_explorer->getBlockById(id); }
-QVariantMap LEZWalletBackend::explorerGetBlockByHash(QString hash) { return m_explorer->getBlockByHash(hash); }
-QVariantMap LEZWalletBackend::explorerGetTransaction(QString hash) { return m_explorer->getTransaction(hash); }
-QVariantMap LEZWalletBackend::explorerGetAccount(QString accountId) { return m_explorer->getAccount(accountId); }
-QVariantList LEZWalletBackend::explorerGetTransactionsByAccount(QString accountId, int offset, int limit)
-{
-    return m_explorer->getTransactionsByAccount(accountId, offset, limit);
-}
-QVariantMap LEZWalletBackend::explorerSearch(QString query) { return m_explorer->search(query); }
+void LEZWalletBackend::explorerLoadPage(QString key, QString type, QString param) { m_explorer->loadPage(key, type, param); }
+void LEZWalletBackend::explorerSearch(int ticket, QString query) { m_explorer->search(ticket, query); }

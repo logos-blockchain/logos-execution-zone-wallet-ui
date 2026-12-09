@@ -10,6 +10,7 @@ import "views"
 import "popups"
 import "Base58.js" as Base58
 import "explorer"
+import "explorer/ExplorerStatus.js" as ExplorerStatus
 
 Rectangle {
     id: root
@@ -633,7 +634,13 @@ Rectangle {
     readonly property bool narrow: width < 760
     readonly property var explorerStatus: root.backend && root.backend.explorerSyncStatus
                                           ? root.backend.explorerSyncStatus : ({})
-    readonly property bool explorerNodeOffline: explorerStatus.nodeReachable === false
+    readonly property int explorerSource: root.backend ? root.backend.explorerSource : 0
+    // The network the Explorer reads (the open wallet's, else the last one used), in words.
+    readonly property string explorerNetworkName: root.networkNameOf(root.backend ? root.backend.explorerNetworkKey : "")
+    // The Explorer's status in words, for the chip and the Explorer's own status bar alike.
+    readonly property var explorerWords: ExplorerStatus.describe(root.explorerStatus, root.explorerSource,
+                                                                 root.backend ? root.backend.explorerChainHeight : 0,
+                                                                 root.explorerNetworkName)
 
     component NetworkChip: LogosBadge {
         readonly property string name: root.networkNameOf(root.networkKey)
@@ -707,27 +714,16 @@ Rectangle {
     }
 
     component ExplorerChip: LogosBadge {
-        readonly property string phase: root.explorerStatus.state || "Starting"
-        readonly property bool offline: root.explorerNodeOffline
-        readonly property bool failed: !offline && (phase === "Error" || phase === "Stalled"
-                                                    || (phase === "Stopped" && !!root.explorerStatus.error))
-        readonly property real target: Number(root.explorerStatus.targetSlot || 0)
-        readonly property int percent: target > 0
-            ? Math.min(99, Math.floor(100 * Number(root.explorerStatus.replayedSlot || 0) / target)) : 0
+        id: explorerChip
+        readonly property var words: root.explorerWords
         Layout.alignment: Qt.AlignVCenter
-        text: qsTr("Explorer") + " · " + (offline ? qsTr("Node offline")
-                                          : failed ? qsTr("Not running")
-                                          : phase === "CaughtUp" ? qsTr("Up to date")
-                                          : phase === "Syncing" ? (target > 0 ? qsTr("Syncing %1%").arg(percent)
-                                                                               : qsTr("Syncing"))
-                                          : phase === "Stopped" ? qsTr("Not running")
-                                          : qsTr("Starting"))
-        color: offline || failed ? Theme.palette.error
-             : phase === "CaughtUp" ? Theme.palette.success : Theme.palette.warning
+        text: qsTr("Explorer") + " · " + explorerChip.words.chip
+        color: explorerChip.words.tone === "error" ? Theme.palette.error
+             : explorerChip.words.tone === "ok" ? Theme.palette.success : Theme.palette.warning
         HoverHandler { id: explorerChipHover; cursorShape: Qt.PointingHandCursor }
         TapHandler {
             onTapped: {
-                if (root.explorerNodeOffline) {
+                if (explorerChip.words.nodeOffline) {
                     nodeOfflineDialog.open()
                 } else {
                     root.currentTab = "explorer"
@@ -738,8 +734,10 @@ Rectangle {
             visible: explorerChipHover.hovered
             delay: 400
             placement: LogosToolTip.Bottom
-            text: offline ? qsTr("The Blockchain node isn't answering. Click for help.")
-                          : qsTr("The Explorer reads the chain through your Blockchain node.")
+            text: explorerChip.words.nodeOffline ? qsTr("The Blockchain node isn't answering. Click for help.")
+                : root.explorerNetworkName.length > 0
+                  ? qsTr("The Explorer reads %1 from %2.").arg(root.explorerNetworkName).arg(ExplorerStatus.sourceText(root.explorerSource))
+                  : qsTr("The Explorer is waiting for the wallet's network.")
         }
     }
 
@@ -766,47 +764,52 @@ Rectangle {
     //                  for the page ExplorerView last asked for (pageDataWanted)
     //   settingsReply: how the last Settings save or cache delete went,
     //                  { text, isError, savedJson }
+    // Nothing waits on the backend: a read is a void call, and its answer arrives as a signal
+    // (Connections below), filed by the key it was asked with.
     QtObject {
         id: explorerStore
 
         property var page: ({})
         property var settingsReply: ({})
+        // The page asked for last ({ key, type, param }), asked again when the source changes.
+        property var asked: null
+        // Each page request is numbered: an answer to an earlier request for the same page
+        // (asked again while the first was out) is not filed over a later one.
+        property int requests: 0
+        // The JSON a save sent, for the form once it is saved.
+        property string savingJson: ""
 
-        // An answer for a page counts only while that page is still the one asked for.
-        function put(key, fields) {
-            if (explorerStore.page.key === key)
+        // An answer counts only for the request still waited for.
+        function put(requestKey, fields) {
+            if (explorerStore.page.requestKey === requestKey)
                 explorerStore.page = Object.assign({}, explorerStore.page, fields)
         }
 
         function load(page, quietly) {
             if (!root.backend || !page)
                 return
-            const key = page.key
+            explorerStore.asked = page
+            const requestKey = page.key + "#" + (++explorerStore.requests)
             // Asked again for the page shown: keep what it shows until the answer comes.
-            if (!quietly || explorerStore.page.key !== key)
-                explorerStore.page = { key: key, loaded: false, value: ({}), txs: [], txsLoaded: false }
-            const found = (value) => explorerStore.put(key, { loaded: true, value: value || ({}) })
-            const none = () => explorerStore.put(key, { loaded: true, value: ({}) })
-            if (page.type === "block") {
-                logos.watch(root.backend.explorerGetBlockById(String(page.param)), found, none)
-            } else if (page.type === "tx") {
-                logos.watch(root.backend.explorerGetTransaction(page.param), found, none)
-            } else if (page.type === "account") {
-                logos.watch(root.backend.explorerGetAccount(page.param), found, none)
-                logos.watch(root.backend.explorerGetTransactionsByAccount(page.param, 0, 10),
-                    (txs) => explorerStore.put(key, { txsLoaded: true, txs: txs || [] }),
-                    () => explorerStore.put(key, { txsLoaded: true, txs: [] }))
-            }
+            if (!quietly || explorerStore.page.key !== page.key)
+                explorerStore.page = { key: page.key, requestKey: requestKey, loaded: false, value: ({}), txs: [], txsLoaded: false }
+            else
+                explorerStore.page = Object.assign({}, explorerStore.page, { requestKey: requestKey })
+            root.backend.explorerLoadPage(requestKey, page.type, String(page.param))
         }
 
-        function search(query, inPlace) {
-            if (!root.backend)
-                return
-            const answer = (results) => {
-                if (explorerLoader.item)
-                    explorerLoader.item.searchAnswered(query, results, inPlace)
-            }
-            logos.watch(root.backend.explorerSearch(query), answer, () => answer(null))
+        // explorerPageLoaded: part "value" (the page's map) or "txs" (an account's transactions).
+        function pageLoaded(requestKey, part, value) {
+            if (part === "txs")
+                explorerStore.put(requestKey, { txsLoaded: true, txs: value || [] })
+            else
+                explorerStore.put(requestKey, { loaded: true, value: value || ({}) })
+        }
+
+        // The view numbers its searches and keeps only the answer to its latest.
+        function search(ticket, query) {
+            if (root.backend)
+                root.backend.explorerSearch(ticket, query)
         }
 
         function loadMore() {
@@ -829,29 +832,43 @@ Rectangle {
             explorerStore.settingsReply = { text: text, isError: isError, savedJson: savedJson || "" }
         }
 
-        // On failure the backend also emits explorerError with the reason (below).
         function saveSettings(json) {
             if (!root.backend)
                 return
+            explorerStore.savingJson = json
             explorerStore.reply(qsTr("Saving…"), false)
-            logos.watch(root.backend.explorerApplyConfigJson(json),
-                (ok) => { if (ok) explorerStore.reply(qsTr("Saved. Sequencer starting…"), false, json) },
-                (err) => explorerStore.reply(qsTr("Error: %1").arg(err), true))
+            root.backend.explorerApplyConfigJson(json)
         }
 
         function resetCache() {
             if (!root.backend)
                 return
             explorerStore.reply(qsTr("Deleting cache…"), false)
-            logos.watch(root.backend.explorerResetSequencerCache(),
-                (ok) => { if (ok) explorerStore.reply(qsTr("Cache deleted. Sequencer restarting…"), false) },
-                (err) => explorerStore.reply(qsTr("Error: %1").arg(err), true))
+            root.backend.explorerResetSequencerCache()
+        }
+
+        // explorerSettingsAnswered, in words; a config that was written goes back to the form.
+        function settingsAnswered(action, code, detail) {
+            const r = ExplorerStatus.settingsReplyText(action, code, detail)
+            const written = action === "save" && (code === "started" || code === "saved" || code === "start_failed")
+            explorerStore.reply(r.text, r.isError, written ? explorerStore.savingJson : "")
         }
     }
+    // The source changed (another network, or a channel set): the page shown is asked for again,
+    // from the new source. The backend drops answers from the old one.
+    readonly property string explorerSourceKey: root.backend
+        ? root.backend.explorerNetworkKey + "|" + root.backend.explorerSource + "|" + root.backend.explorerChannelId : ""
+    onExplorerSourceKeyChanged: if (explorerStore.asked) explorerStore.load(explorerStore.asked, false)
     Connections {
         target: root.backend
         ignoreUnknownSignals: true
-        function onExplorerError(message) { explorerStore.reply(message, true) }
+        function onExplorerPageLoaded(key, part, value) { explorerStore.pageLoaded(key, part, value) }
+        function onExplorerSearchAnswered(ticket, query, results) {
+            const view = explorerLoader.item as ExplorerView
+            if (view)
+                view.searchAnswered(ticket, query, results)
+        }
+        function onExplorerSettingsAnswered(action, code, detail) { explorerStore.settingsAnswered(action, code, detail) }
     }
 
     NodeOfflineDialog {
@@ -983,11 +1000,14 @@ Rectangle {
         sourceComponent: ExplorerView {
             recentBlocks: root.backend ? root.backend.explorerRecentBlocks : []
             chainHeight: root.backend ? root.backend.explorerChainHeight : 0
-            connectionStatus: root.backend ? root.backend.explorerConnectionStatus : ""
-            syncStatus: root.explorerStatus
+            connectionStatus: root.explorerWords.readable ? "Connected" : ""
+            status: root.explorerWords
+            sourceLine: root.explorerNetworkName.length > 0
+                        ? root.explorerNetworkName + " · " + ExplorerStatus.sourceText(root.explorerSource)
+                        : ExplorerStatus.sourceText(root.explorerSource)
             pageData: explorerStore.page
             onPageDataWanted: (page, quietly) => explorerStore.load(page, quietly)
-            onSearchRequested: (query, inPlace) => explorerStore.search(query, inPlace)
+            onSearchRequested: (ticket, query) => explorerStore.search(ticket, query)
             onLoadMoreRequested: explorerStore.loadMore()
             onOpenBlockchainAppRequested: explorerStore.launchBlockchainApp()
         }

@@ -1,7 +1,8 @@
-// Unit tests for the Explorer's plain functions (src/explorer/explorer_data.h): the indexer's
-// shapes, exact numbers, the follower's config and the newest-transactions probe. Qt Core only;
-// run with tests/run-unit.sh.
+// Unit tests for the Explorer's plain functions (src/explorer/explorer_data.h, sync_status.h):
+// the indexer's shapes, exact numbers, the follower's config, the status parsers and the
+// newest-transactions probe. Qt Core only; run with tests/run-unit.sh.
 #include "explorer/explorer_data.h"
+#include "explorer/sync_status.h"
 
 #include <cstdio>
 #include <functional>
@@ -105,6 +106,32 @@ static void coreShapes() {
     CHECK(!decodeNativeBalance(QByteArray(3, '\1'), out));
 }
 
+static void statusParsers() {
+    CHECK_EQ(parseSyncStatus("").state, int(ExplorerState::Stopped));
+    CHECK_EQ(parseSyncStatus(R"({"state":"Starting"})").state, int(ExplorerState::Starting));
+    const SyncStatus failed = parseSyncStatus(R"({"state":"StartFailed","error_code":4})");
+    CHECK_EQ(failed.state, int(ExplorerState::StartFailed));
+    CHECK_EQ(failed.startError, 4);
+    const SyncStatus boot = parseSyncStatus(R"({"state":"Bootstrapping","height":null,"target_slot":"200","replayed_up_to_slot":"50"})");
+    CHECK_EQ(boot.state, int(ExplorerState::Syncing));
+    CHECK_EQ(boot.targetSlot, quint64(200));
+    CHECK_EQ(boot.replayedSlot, quint64(50));
+    const SyncStatus online = parseSyncStatus(R"({"state":"Online","height":"12345678901234567890"})");
+    CHECK_EQ(online.state, int(ExplorerState::UpToDate));
+    CHECK_EQ(online.blockId, quint64(12345678901234567890ULL));
+    // A state this app doesn't know, or no JSON at all, is an error: never "syncing".
+    CHECK_EQ(parseSyncStatus(R"({"state":"Halted","height":"5"})").state, int(ExplorerState::Error));
+    CHECK_EQ(parseSyncStatus(R"({"height":"5"})").state, int(ExplorerState::Error));
+    CHECK_EQ(parseSyncStatus("not json").state, int(ExplorerState::Error));
+
+    const auto indexer = [](const char* json) { return parseIndexerStatus(true, parseExact(json).object()); };
+    CHECK_EQ(indexer(R"({"state":"CaughtUp","indexed_block_id":21351})").state, int(ExplorerState::UpToDate));
+    CHECK_EQ(indexer(R"({"state":"CaughtUp","indexed_block_id":21351})").blockId, quint64(21351));
+    CHECK_EQ(indexer(R"({"state":"Stalled","stall_reason":"bad block"})").state, int(ExplorerState::Stalled));
+    CHECK_EQ(indexer(R"({"state":"Something"})").state, int(ExplorerState::Error));
+    CHECK_EQ(parseIndexerStatus(false, {}).state, int(ExplorerState::Unreachable));
+}
+
 static void config() {
     const QString net = QString(64, QLatin1Char('b'));
     const QJsonObject old = parseExact(R"({"allow_chain_reset":true,"channel_id":"0101010101010101010101010101010101010101010101010101010101010101",
@@ -153,6 +180,7 @@ int main() {
     accountIds();
     indexerShapes();
     coreShapes();
+    statusParsers();
     config();
     newestTxsProbe();
     if (failures) {

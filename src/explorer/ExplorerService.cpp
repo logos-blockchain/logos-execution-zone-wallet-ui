@@ -1,953 +1,1077 @@
 #include "ExplorerService.h"
 
+#include "explorer_data.h"
 #include "sync_status.h"
 
 #include <algorithm>
-#include <functional>
+#include <memory>
 #include <utility>
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonArray>
 #include <QJsonDocument>
-#include <QUrl>
-#include <QNetworkRequest>
-#include <QNetworkReply>
-#include <QNetworkAccessManager>
-#include <QEventLoop>
 #include <QJsonObject>
 #include <QJsonParseError>
-#include <QJsonValue>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
-#include <QTimeZone>
 #include <QTimer>
+#include <QUrl>
 
-// Generated umbrella: LogosModules (behind modules()) built from
-// metadata.json#dependencies — the Qt-typed wrappers for lez_core.
+// Generated umbrella: LogosModules (behind modules()) built from metadata.json#dependencies, the
+// Qt-typed wrappers for lez_core.
 #include "logos_sdk.h"
+
+using namespace explorer;
 
 namespace {
 
-    constexpr int kPollIntervalMs = 2000;
-    // The core module process can come up well after our onContextReady
-    // (tens of seconds), and a typed call made before it listens silently
-    // returns 0 — so the launch auto-start re-attempts on this many polls.
-    constexpr int kAutoStartRetries = 45;
-    // Polls between attempts to start again after a failed start, such as one made before the node was up.
-    constexpr int kFailedStartRetryPolls = 5;
-    // Polls between checks that the Blockchain node answers (a local HTTP GET).
-    constexpr int kNodeProbePolls = 3;
-    // After a proof: the calls queued behind it come back refused for a moment.
-    constexpr qint64 kLezBusyGraceMs = 30000;
-    // Above this gap we rebuild the feed from the backend rather than fetch every
-    // missing block one by one.
-    constexpr quint64 kGapRebuildThreshold = 8;
+constexpr int kPollIntervalMs = 2000;
+// The core module process can come up well after our onContextReady (tens of seconds), and a
+// typed call made before it listens returns a default 0: so the first start is tried again on
+// this many polls while lez_core says nothing.
+constexpr int kAutoStartRetries = 45;
+// Polls between attempts to start again after a failed start, such as one made before the node
+// was up.
+constexpr int kFailedStartRetryPolls = 5;
+// Polls between checks that the Blockchain node answers.
+constexpr int kNodeProbePolls = 3;
+// After a proof: the calls queued behind it come back refused for a moment.
+constexpr qint64 kLezBusyGraceMs = 30000;
+// Above this gap the feed is rebuilt rather than grown.
+constexpr quint64 kGapRebuildThreshold = 8;
+// Blocks per feed read, and transactions on an account page.
+constexpr int kFeedPage = 10;
+constexpr quint64 kAccountTxs = 10;
+// The newest-transactions probe's bound on reads (2*log2 of 10^19 is about 128).
+constexpr int kProbeMaxReads = 140;
+constexpr int kIndexerTimeoutMs = 8000;
+constexpr int kNodeProbeTimeoutMs = 2000;
+// A poll whose answer never came (lez_core went away mid-call) stops holding the slot after this.
+constexpr qint64 kPollStuckMs = 60000;
 
-    // Map the core FFI's FfiOperationError to a human message.
-    QString startErrorMessage(qlonglong code) {
-        switch (code) {
-        case 4: // FfiOperationError::SequencerInitializationError
-            return QStringLiteral(
-                "Sequencer failed to initialize: This is usually a "
-                "storage problem. The data directory is locked by another running "
-                "sequencer / isn't writable, or there is an invalid config field."
-                "It is also possible, that bedrock node address is unreachable."
-            );
-        case 14: // FfiOperationError::RuntimeError
-            return QStringLiteral(
-                "The previous sequencer start is still waiting on its node and holds the "
-                "data directory. The explorer starts it again once that start gives up."
-            );
-        case 1: // FfiOperationError::NullPointer
-            return QStringLiteral("Sequencer failed to start (NullPointer).");
-        case 3: // FfiOperationError::InvalidArgument
-            return QStringLiteral(
-                "Sequencer failed to start: the config has an unknown or invalid field."
-            );
-        default:
-            return QStringLiteral("Sequencer failed to start (FfiOperationError %1).").arg(code);
-        }
-    }
+// The explorer only follows a channel, so it never inscribes and its Bedrock funding key is never
+// used; setting a home up still takes a valid one (as lez-explorer-ui does).
+const char* const kUnusedFundingPublicKey = "0000000000000000000000000000000000000000000000000000000000000000";
 
-    // The explorer only follows a channel, so it never inscribes and its Bedrock funding key is
-    // never used; setting a home up still takes a valid one (as lez-explorer-ui does).
-    const char* const kUnusedFundingPublicKey =
-        "0000000000000000000000000000000000000000000000000000000000000000";
+// Rust logging is off unless this names a level (off, error, warn, info, debug, trace). It is
+// process-wide in lez_core and includes the wallet, whose key types print their secrets with
+// Debug: never on by default (review on #72).
+const char* const kRustLogEnv = "LEZ_EXPLORER_RUST_LOG";
 
-    QString compactJson(const QJsonObject& object) {
-        return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
-    }
-
-    // Starter config shown in the Settings editor (and its "Reset to default").
-    // Follows the testnet LEZ channel through the local Blockchain node; the Settings
-    // form edits the node URL and channel id.
-    const char* const kDefaultConfig = R"JSON({
-    "max_num_tx_in_block": 100,
-    "mempool_max_size": 100,
-    "block_create_timeout": "1h",
-    "retry_pending_blocks_timeout": "7s",
-    "metrics_listen_address": null,
-    "bedrock_config": {
-        "node_url": "http://localhost:8080",
-        "channel_id": "0404040404040404040404040404040404040404040404040404040404040404"
-    },
-    "gossip": {
-        "listen_addr": "/ip4/127.0.0.1/udp/0/quic-v1",
-        "bootstrap_peers": []
-    }
-})JSON";
-
-    // 64/128-bit values arrive as decimal strings (to dodge JSON double precision
-    // loss), but be lenient and also accept a JSON number.
-    quint64 jsonU64(const QJsonValue& value) {
-        if (value.isString()) {
-            bool ok = false;
-            const qulonglong parsed = value.toString().toULongLong(&ok);
-            return ok ? parsed : 0;
-        }
-        if (value.isDouble()) {
-            const double number = value.toDouble();
-            return number > 0.0 ? static_cast<quint64>(number) : 0;
-        }
-        return 0;
-    }
-
-    QString jsonStr(const QJsonValue& value) {
-        if (value.isString()) {
-            return value.toString();
-        }
-        if (value.isDouble()) {
-            return QString::number(static_cast<qulonglong>(value.toDouble()));
-        }
-        return {};
-    }
-
-    // Account ids are Base58 (matching the wallet UI and canonical LEZ); block/tx
-    // hashes are hex. These mirror the sequencer module's codec so the explorer can
-    // recognise an account-shaped query and always display the canonical Base58
-    // form.
-    const char* const kBase58Alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-    int base58Index(char c) {
-        for (int i = 0; i < 58; ++i) {
-            if (kBase58Alphabet[i] == c) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    // Decode a Base58 string (plain Bitcoin alphabet, no checksum) into raw bytes.
-    // Returns false on any non-Base58 character. Leading '1's map to leading zeros.
-    bool base58Decode(const QString& s, QByteArray& out) {
-        const QString t = s.trimmed();
-        if (t.isEmpty()) {
-            return false;
-        }
-        int leadingZeros = 0;
-        for (int i = 0; i < t.size() && t.at(i) == QLatin1Char('1'); ++i) {
-            ++leadingZeros;
-        }
-        QByteArray digits; // base-256, least-significant first
-        for (const QChar qc : t) {
-            const int idx = qc.unicode() < 128 ? base58Index(static_cast<char>(qc.unicode())) : -1;
-            if (idx < 0) {
-                return false;
-            }
-            int carry = idx;
-            for (int j = 0; j < digits.size(); ++j) {
-                carry += static_cast<unsigned char>(digits[j]) * 58;
-                digits[j] = static_cast<char>(carry & 0xFF);
-                carry >>= 8;
-            }
-            while (carry > 0) {
-                digits.append(static_cast<char>(carry & 0xFF));
-                carry >>= 8;
-            }
-        }
-        out = QByteArray(leadingZeros, '\0');
-        for (int i = digits.size(); i-- > 0;) {
-            out.append(digits[i]);
-        }
-        return true;
-    }
-
-    // The account id if `query` is one, else "". Accounts are Base58 with a 32-byte
-    // payload — a 64-hex string is a block/tx hash, not an account (matches the web
-    // explorer's AccountId::from_str, which is Base58-only with no hex fallback).
-    QString accountIdOrEmpty(const QString& query) {
-        const QString trimmed = query.trimmed();
-        QByteArray decoded;
-        if (base58Decode(trimmed, decoded) && decoded.size() == 32) {
-            return trimmed;
-        }
-        return {};
-    }
-
-    QString timestampText(quint64 timestamp) {
-        QDateTime dt;
-        // Tolerate either seconds or milliseconds since epoch.
-        if (timestamp > 1000000000000ULL) {
-            dt = QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(timestamp), QTimeZone::UTC);
-        } else {
-            dt = QDateTime::fromSecsSinceEpoch(static_cast<qint64>(timestamp), QTimeZone::UTC);
-        }
-        if (!dt.isValid()) {
-            dt = QDateTime::currentDateTimeUtc();
-        }
-        return dt.toString(QStringLiteral("yyyy-MM-dd hh:mm:ss")) + QStringLiteral(" UTC");
-    }
-
-    QVariantMap txObjectToMap(const QJsonObject& obj) {
-        QVariantMap tx;
-        if (obj.isEmpty()) {
-            return tx;
-        }
-
-        tx.insert(QStringLiteral("hash"), jsonStr(obj.value(QStringLiteral("hash"))));
-        const QString type = obj.value(QStringLiteral("type")).toString();
-        tx.insert(QStringLiteral("type"), type);
-
-        const auto accountsOf = [](const QJsonArray& arr) {
-            QVariantList accounts;
-            for (const auto& entry : arr) {
-                const QJsonObject account = entry.toObject();
-                QVariantMap ref;
-                ref.insert(QStringLiteral("accountId"), jsonStr(account.value(QStringLiteral("account_id"))));
-                // The program whose actor state the transaction touches on this account.
-                const QString programAccountId = jsonStr(account.value(QStringLiteral("program_account_id")));
-                if (!programAccountId.isEmpty()) {
-                    ref.insert(QStringLiteral("programAccountId"), programAccountId);
-                }
-                // Only accounts whose nonce the transaction bumps carry one.
-                const QString nonce = jsonStr(account.value(QStringLiteral("nonce")));
-                if (!nonce.isEmpty()) {
-                    ref.insert(QStringLiteral("nonce"), nonce);
-                }
-                accounts.append(ref);
-            }
-            return accounts;
-        };
-
-        if (type == QLatin1String("Public")) {
-            tx.insert(QStringLiteral("programAccountId"), jsonStr(obj.value(QStringLiteral("program_account_id"))));
-            tx.insert(QStringLiteral("accounts"), accountsOf(obj.value(QStringLiteral("accounts")).toArray()));
-            tx.insert(QStringLiteral("message"), jsonStr(obj.value(QStringLiteral("message"))));
-            tx.insert(QStringLiteral("signatureCount"), obj.value(QStringLiteral("signature_count")).toInt());
-            // Declared fee caps (null for fee-exempt/system txs); omitted when absent.
-            const QJsonValue feeValue = obj.value(QStringLiteral("fee"));
-            if (feeValue.isObject()) {
-                const QJsonObject feeObj = feeValue.toObject();
-                QVariantMap fee;
-                fee.insert(QStringLiteral("payer"), jsonStr(feeObj.value(QStringLiteral("payer"))));
-                fee.insert(QStringLiteral("gasLimit"), jsonStr(feeObj.value(QStringLiteral("gas_limit"))));
-                fee.insert(QStringLiteral("tip"), jsonStr(feeObj.value(QStringLiteral("tip"))));
-                fee.insert(QStringLiteral("maxFee"), jsonStr(feeObj.value(QStringLiteral("max_fee"))));
-                tx.insert(QStringLiteral("fee"), fee);
-            }
-        } else if (type == QLatin1String("PrivacyPreserving")) {
-            tx.insert(QStringLiteral("accounts"), accountsOf(obj.value(QStringLiteral("accounts")).toArray()));
-            // One private action = nullifier + root + commitment + encrypted
-            // post-state, so a single count replaced the former per-list ones.
-            tx.insert(
-                QStringLiteral("privateActionsCount"), obj.value(QStringLiteral("private_actions_count")).toInt()
-            );
-            tx.insert(
-                QStringLiteral("validityWindowStart"),
-                static_cast<qlonglong>(jsonU64(obj.value(QStringLiteral("validity_window_start"))))
-            );
-            tx.insert(
-                QStringLiteral("validityWindowEnd"),
-                static_cast<qlonglong>(jsonU64(obj.value(QStringLiteral("validity_window_end"))))
-            );
-            tx.insert(QStringLiteral("signatureCount"), obj.value(QStringLiteral("signature_count")).toInt());
-            tx.insert(QStringLiteral("proofSizeBytes"), obj.value(QStringLiteral("proof_size")).toInt());
-            // The fee is paid inside the proof; only its refund target is public.
-            const QJsonValue feeValue = obj.value(QStringLiteral("fee"));
-            if (feeValue.isObject()) {
-                const QJsonObject feeObj = feeValue.toObject();
-                QVariantMap fee;
-                fee.insert(QStringLiteral("refundTo"), jsonStr(feeObj.value(QStringLiteral("refund_to"))));
-                fee.insert(QStringLiteral("hasFallback"), feeObj.value(QStringLiteral("has_fallback")).toBool());
-                tx.insert(QStringLiteral("fee"), fee);
-            }
-        }
-
-        return tx;
-    }
-
-    QVariantMap blockObjectToMap(const QJsonObject& obj) {
-        QVariantMap block;
-        if (obj.isEmpty()) {
-            return block;
-        }
-
-        block.insert(QStringLiteral("blockId"), static_cast<qlonglong>(jsonU64(obj.value(QStringLiteral("block_id")))));
-        block.insert(QStringLiteral("hash"), jsonStr(obj.value(QStringLiteral("hash"))));
-        block.insert(QStringLiteral("prevBlockHash"), jsonStr(obj.value(QStringLiteral("prev_block_hash"))));
-        block.insert(QStringLiteral("timestampText"), timestampText(jsonU64(obj.value(QStringLiteral("timestamp")))));
-
-        const QString status = obj.value(QStringLiteral("bedrock_status")).toString(QStringLiteral("Pending"));
-        block.insert(QStringLiteral("status"), status);
-
-        const QJsonArray txArray = obj.value(QStringLiteral("transactions")).toArray();
-        QVariantList transactions;
-        transactions.reserve(txArray.size());
-        for (const auto& txValue : txArray) {
-            const QVariantMap tx = txObjectToMap(txValue.toObject());
-            if (!tx.isEmpty()) {
-                transactions.append(tx);
-            }
-        }
-        block.insert(QStringLiteral("transactions"), transactions);
-        block.insert(QStringLiteral("txCount"), transactions.size());
-
-        return block;
-    }
-
-    QVariantMap blockJsonToMap(const QString& json) {
-        if (json.isEmpty()) {
-            return {};
-        }
-        const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
-        return doc.isObject() ? blockObjectToMap(doc.object()) : QVariantMap();
-    }
-
-    // The native token program's address; an account's native balance is its actor state there.
-    const char* const kNativeTokenProgramHex = "0000000000000000000000000000000000000000000000000000000000000000";
-
-    // Decodes a native balance actor state like LEZ's `native_token::decode_balance`: empty is 0,
-    // otherwise 16 little-endian bytes of a non-zero u128, and false for anything else.
-    // (Ported from lez-explorer-ui #45.)
-    bool decodeNativeBalance(const QByteArray& data, QString& out) {
-        if (data.isEmpty()) {
-            out = QStringLiteral("0");
-            return true;
-        }
-        if (data.size() != 16) {
-            return false;
-        }
-        QByteArray value(16, '\0'); // big-endian, for long division by 10
-        for (int i = 0; i < 16; ++i) {
-            value[i] = data.at(15 - i);
-        }
-        const auto isZero = [&value]() {
-            return std::all_of(value.cbegin(), value.cend(), [](char byte) { return byte == '\0'; });
-        };
-        if (isZero()) {
-            return false;
-        }
-        QString digits;
-        while (!isZero()) {
-            int remainder = 0;
-            for (int i = 0; i < value.size(); ++i) {
-                const int current = (remainder << 8) | static_cast<unsigned char>(value.at(i));
-                value[i] = static_cast<char>(current / 10);
-                remainder = current % 10;
-            }
-            digits.prepend(QLatin1Char(static_cast<char>('0' + remainder)));
-        }
-        out = digits;
-        return true;
-    }
-
-    // Two shapes arrive here: lez_core 0.8's getAccount (actor_states as `{ program, data }` in
-    // hex, the native token program's holding the balance) and the indexer path's, already
-    // mapped to `balance` + `{ program_account_id, data_size }` by srcGetAccount.
-    QVariantMap accountJsonToMap(
-        const QString& accountId, const QString& json, const std::function<QString(const QString&)>& idHexToBase58
-    ) {
-        if (json.isEmpty()) {
-            return {};
-        }
-        const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
-        if (!doc.isObject()) {
-            return {};
-        }
-        const QJsonObject obj = doc.object();
-
-        QVariantMap account;
-        account.insert(QStringLiteral("accountId"),
-                       accountId); // payload omits it; inject the queried id
-        QString nonce = jsonStr(obj.value(QStringLiteral("nonce")));
-        account.insert(QStringLiteral("nonce"), nonce.isEmpty() ? QStringLiteral("0") : nonce);
-
-        const bool indexerShape = obj.contains(QStringLiteral("balance"));
-        QString balance = QStringLiteral("0");
-        bool balanceValid = true;
-        if (indexerShape) {
-            // Null means the native actor state holds an invalid encoding.
-            const QJsonValue balanceValue = obj.value(QStringLiteral("balance"));
-            balanceValid = !balanceValue.isNull();
-            const QString s = jsonStr(balanceValue);
-            if (!s.isEmpty()) {
-                balance = s;
-            }
-        }
-
-        QVariantList actorStates;
-        for (const auto& entry : obj.value(QStringLiteral("actor_states")).toArray()) {
-            const QJsonObject stateObj = entry.toObject();
-            QVariantMap state;
-            if (indexerShape) {
-                state.insert(QStringLiteral("programAccountId"),
-                             jsonStr(stateObj.value(QStringLiteral("program_account_id"))));
-                state.insert(QStringLiteral("dataSizeBytes"), stateObj.value(QStringLiteral("data_size")).toInt());
-            } else {
-                const QString programHex = stateObj.value(QStringLiteral("program")).toString();
-                const QByteArray data =
-                    QByteArray::fromHex(stateObj.value(QStringLiteral("data")).toString().toLatin1());
-                if (programHex.compare(QLatin1String(kNativeTokenProgramHex), Qt::CaseInsensitive) == 0) {
-                    balanceValid = decodeNativeBalance(data, balance);
-                }
-                state.insert(QStringLiteral("programAccountId"), idHexToBase58(programHex));
-                state.insert(QStringLiteral("dataSizeBytes"), data.size());
-            }
-            actorStates.append(state);
-        }
-        // The view shows "Invalid encoding" when balanceValid is false.
-        account.insert(QStringLiteral("balanceValid"), balanceValid);
-        if (balanceValid) {
-            account.insert(QStringLiteral("balance"), balance);
-        }
-        account.insert(QStringLiteral("actorStates"), actorStates);
-        return account;
-    }
-
-    QVariantMap txJsonToMap(const QString& json) {
-        if (json.isEmpty()) {
-            return {};
-        }
-        const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
-        return doc.isObject() ? txObjectToMap(doc.object()) : QVariantMap();
-    }
+QString setupArgs(const QString& configPath) {
+    return compactJson(QJsonObject{
+        {QStringLiteral("config"), configPath},
+        {QStringLiteral("funding_public_key"), QString::fromLatin1(kUnusedFundingPublicKey)},
+    });
+}
 
 } // namespace
 
 ExplorerService::ExplorerService(LogosModules* modules, QObject* parent)
     : QObject(parent), m_modules(modules) {
-    setDefaultConfig(QString::fromUtf8(kDefaultConfig));
+    publishStatus(SyncStatus{ExplorerState::Waiting});
 }
 
 ExplorerService::~ExplorerService() {
-    // Defensive: ensure no poll fires while the backend is being torn down.
     if (m_pollTimer) {
         m_pollTimer->stop();
     }
 }
 
-void ExplorerService::start() {
-    setConnectionStatus(QStringLiteral("Connecting"));
+QString ExplorerService::defaultConfig() const {
+    return defaultSequencerConfig(m_network.channelId.isEmpty() ? QString::fromLatin1(LEZ_TESTNET_CHANNEL_ID)
+                                                                : m_network.channelId);
+}
 
-    // Reload the previously-saved config — or, on first launch, seed the
-    // built-in default so the sequencer starts without a Settings visit — and
-    // auto-start (set-once UX).
+void ExplorerService::start() {
+    // The saved config, or on first launch the default, so the editor shows what the follower
+    // will use.
     QString saved = readConfigFile();
     if (saved.trimmed().isEmpty() && writeConfigFile(defaultConfig())) {
         saved = defaultConfig();
     }
-    if (!saved.trimmed().isEmpty()) {
-        setConfigText(saved);
-        // This first attempt races the core module's own startup: the call
-        // no-ops (returns 0) if the module isn't listening yet. pollTip keeps
-        // retrying while the status stays silent.
-        if (m_indexerUrl.isEmpty()) {
-            m_autoStartRetriesLeft = kAutoStartRetries;
-            startSequencerFromFile();
-        }
-    }
+    setConfigText(saved);
 
-    // The core pushes no events — poll the tip for live head updates.
+    // lez_core pushes no events: poll the tip for live head updates.
     m_pollTimer = new QTimer(this);
     m_pollTimer->setInterval(kPollIntervalMs);
     connect(m_pollTimer, &QTimer::timeout, this, &ExplorerService::pollTip);
     m_pollTimer->start();
 
-    // pollTip() makes a synchronous cross-process call into lez_core.
-    // On shutdown the host SIGTERMs that dependency and only waits ~3s before
-    // SIGKILL, while our IPC timeout is ~20s — so a poll landing mid-teardown
-    // blocks on a dead peer and freezes the window. Stop polling the instant the
-    // app starts quitting to close that window from our side.
+    // On quit the host SIGTERMs lez_core, which stops its follower: stop asking it anything.
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this]() {
         if (m_pollTimer) {
             m_pollTimer->stop();
         }
     });
+}
 
-    // Kick an immediate poll so the view fills without waiting a full interval.
+void ExplorerService::setNetwork(const Network& network) {
+    const int source = !network.indexerUrl.isEmpty() ? kSourceIndexer
+                     : !network.channelId.isEmpty()  ? kSourceNode
+                     : network.key.isEmpty()         ? kSourceWaiting
+                                                     : kSourceUnavailable;
+    const bool sameNetwork = network.key == m_network.key && network.channelId == m_network.channelId
+                          && network.indexerUrl == m_network.indexerUrl && network.chainId == m_network.chainId;
+    if (sameNetwork && source == m_source) {
+        return;
+    }
+    const int previous = m_source;
+    m_network = network;
+    m_source = source;
+    ++m_generation;
+    m_pollInFlight = false; // an answer for the old source is dropped when it arrives
+    m_loadMoreInFlight = false;
+    m_probeInFlight = false;
+    m_node = ExplorerNode::Unchecked;
+    m_nodeUrl.clear();
+    m_pollsSinceProbe = 1000;
+    m_lastStartError = 0;
+    m_autoStartRetriesLeft = 0;
+    resetPollBaseline();
+    clearBlockFeed();
+
+    if (source == kSourceNode) {
+        // Started (again) on the network's channel; restarted from scratch when the channel
+        // changed, as the follower's store is per channel.
+        m_autoStartRetriesLeft = kAutoStartRetries;
+        startFollower();
+    } else if (previous == kSourceNode || m_followerStarted) {
+        // Nothing reads the follower now: the indexer is the source, or there is none.
+        stopFollower();
+    }
+
+    publishStatus(SyncStatus{source == kSourceWaiting       ? ExplorerState::Waiting
+                             : source == kSourceUnavailable ? ExplorerState::Unavailable
+                                                            : ExplorerState::Starting});
+    emit stateChanged();
     pollTip();
 }
 
-bool ExplorerService::applyConfigJson(QString json) {
-    const QString trimmed = json.trimmed();
-    if (trimmed.isEmpty()) {
-        emit error(QStringLiteral("Config is empty."));
-        return false;
+void ExplorerService::shutdown() {
+    if (m_pollTimer) {
+        m_pollTimer->stop();
     }
-    // Reject invalid JSON up front so we never start the sequencer from garbage.
-    QJsonParseError parseError;
-    QJsonDocument::fromJson(trimmed.toUtf8(), &parseError);
-    if (parseError.error != QJsonParseError::NoError) {
-        emit error(QStringLiteral("Invalid JSON: %1").arg(parseError.errorString()));
-        return false;
+    ++m_generation;
+    if (m_followerStarted || m_startInFlight) {
+        // Fire and forget: the reply would come to an object that is going away. The client
+        // skips a call with no callback, so it gets one that does nothing.
+        m_modules->lez_core.stop_sequencerAsync([](qlonglong) {});
+        m_followerStarted = false;
     }
-
-    if (!writeConfigFile(json)) {
-        emit error(QStringLiteral("Could not write config to %1").arg(configFilePath()));
-        return false;
-    }
-    setConfigText(json);
-
-    const bool ok = startSequencerFromFile();
-    if (!ok) {
-        emit error(m_lastStartError);
-    }
-
-    // Re-baseline the poller; a (re)started sequencer may ingest afresh — and the
-    // edit may have pointed it at a different channel, whose store is separate
-    // and possibly empty.
-    resetPollBaseline();
-    refreshBlocks();
-    return ok;
 }
 
-bool ExplorerService::resetSequencerCache() {
-    // A saved config is required: reset_storage reads the channel from it, and we
-    // restart from it afterwards. Without one there's nothing to reset against, so
-    // don't wipe-then-fail-to-restart.
-    if (readConfigFile().trimmed().isEmpty()) {
-        emit error(QStringLiteral("Save a sequencer config before deleting the cache."));
-        return false;
-    }
+// ---- State ----------------------------------------------------------------------------------
 
-    // reset_storage stops the sequencer and deletes its RocksDB store; then we
-    // restart from the saved config so it re-indexes the current chain from
-    // scratch. The recovery path for a store left stale against a reset chain.
-    const qlonglong code = m_modules->lez_core.reset_storage(configFilePath(), false);
-    if (code != 0) {
-        emit error(QStringLiteral("Failed to delete the sequencer cache (code %1).").arg(code));
-        return false;
+void ExplorerService::setRecentBlocks(const QVariantList& v) {
+    m_recentBlocks = v;
+    emit stateChanged();
+}
+void ExplorerService::setChainHeight(qlonglong v) {
+    if (m_chainHeight != v) {
+        m_chainHeight = v;
+        emit stateChanged();
     }
-
-    // Store is empty now; re-baseline the poller and restart ingestion.
-    resetPollBaseline();
-    const bool ok = startSequencerFromFile();
-    if (!ok) {
-        emit error(m_lastStartError);
+}
+void ExplorerService::setSyncStatus(const QVariantMap& v) {
+    if (m_syncStatus != v) {
+        m_syncStatus = v;
+        emit stateChanged();
     }
-    refreshBlocks();
-    return ok;
+}
+void ExplorerService::setConfigText(const QString& v) {
+    if (m_configText != v) {
+        m_configText = v;
+        emit stateChanged();
+    }
 }
 
-void ExplorerService::refreshBlocks() {
-    const QString json = srcGetBlocks(QString(), 10);
-    m_recentBlocks = parseBlockArrayJson(json);
-
-    m_newestLoadedId = 0;
-    m_oldestLoadedId = 0;
-    for (const QVariant& entry : std::as_const(m_recentBlocks)) {
-        const quint64 id = entry.toMap().value(QStringLiteral("blockId")).toULongLong();
-        if (m_newestLoadedId == 0 || id > m_newestLoadedId) {
-            m_newestLoadedId = id;
+void ExplorerService::publishStatus(const SyncStatus& parsed) {
+    SyncStatus shown = parsed;
+    if (m_source == kSourceNode) {
+        // A stopped follower doesn't say why: the reason the last start gave is kept.
+        if (shown.state == ExplorerState::Stopped && m_lastStartError != 0) {
+            shown.state = ExplorerState::StartFailed;
+            shown.startError = m_lastStartError;
         }
-        if (m_oldestLoadedId == 0 || id < m_oldestLoadedId) {
-            m_oldestLoadedId = id;
+        // While the first start is still tried against a booting lez_core, silence is expected.
+        if (shown.state == ExplorerState::Stopped && (m_autoStartRetriesLeft > 0 || m_startInFlight)) {
+            shown.state = ExplorerState::Starting;
         }
     }
-    setRecentBlocks(m_recentBlocks);
+    QVariantMap status;
+    status.insert(QStringLiteral("state"), shown.state);
+    status.insert(QStringLiteral("blockId"), static_cast<qulonglong>(shown.blockId));
+    status.insert(QStringLiteral("replayedSlot"), static_cast<qulonglong>(shown.replayedSlot));
+    status.insert(QStringLiteral("targetSlot"), static_cast<qulonglong>(shown.targetSlot));
+    status.insert(QStringLiteral("startError"), shown.startError);
+    status.insert(QStringLiteral("node"), m_source == kSourceNode ? m_node : int(ExplorerNode::Unchecked));
+    status.insert(QStringLiteral("nodeUrl"), m_source == kSourceNode ? m_nodeUrl : QString());
+    setSyncStatus(status);
 }
 
-void ExplorerService::loadMoreBlocks() {
-    if (m_oldestLoadedId <= 1) {
-        return; // already at genesis
-    }
-    const QString json =
-        srcGetBlocks(QString::number(m_oldestLoadedId), 10);
-    const QVariantList older = parseBlockArrayJson(json);
-    if (older.isEmpty()) {
+void ExplorerService::publishNode(int node) {
+    if (m_node == node && m_syncStatus.value(QStringLiteral("nodeUrl")).toString() == m_nodeUrl) {
         return;
     }
-
-    m_recentBlocks.append(older);
-    for (const QVariant& entry : older) {
-        const quint64 id = entry.toMap().value(QStringLiteral("blockId")).toULongLong();
-        if (id != 0 && (m_oldestLoadedId == 0 || id < m_oldestLoadedId)) {
-            m_oldestLoadedId = id;
-        }
-    }
-    setRecentBlocks(m_recentBlocks);
-}
-
-QVariantMap ExplorerService::getBlockById(QString id) {
-    return blockJsonToMap(srcGetBlockById(id));
-}
-
-QVariantMap ExplorerService::getBlockByHash(QString hash) {
-    return blockJsonToMap(srcGetBlockByHash(hash));
-}
-
-QVariantMap ExplorerService::getTransaction(QString hash) {
-    return txJsonToMap(srcGetTransaction(hash));
-}
-
-QVariantMap ExplorerService::getAccount(QString accountId) {
-    return accountJsonToMap(accountId, srcGetAccount(accountId), [this](const QString& hex) {
-        return m_modules->lez_core.account_id_to_base58(hex);
-    });
-}
-
-QVariantList ExplorerService::getTransactionsByAccount(QString accountId, int offset, int limit) {
-    const QString json = srcGetTransactionsByAccount(accountId, offset, limit);
-    if (json.isEmpty()) {
-        return {};
-    }
-    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
-    if (!doc.isArray()) {
-        return {};
-    }
-
-    QVariantList result;
-    const QJsonArray array = doc.array();
-    result.reserve(array.size());
-    for (const auto& item : array) {
-        const QVariantMap tx = txObjectToMap(item.toObject());
-        if (!tx.isEmpty()) {
-            result.append(tx);
-        }
-    }
-    return result;
-}
-
-QVariantMap ExplorerService::search(QString query) {
-    QVariantList blocks;
-    QVariantList transactions;
-    QVariantList accounts;
-
-    const QString trimmed = query.trimmed();
-    if (!trimmed.isEmpty()) {
-        static const QRegularExpression hashRegex(QStringLiteral("^[0-9a-fA-F]{64}$"));
-        if (hashRegex.match(trimmed).hasMatch()) {
-            const QVariantMap block = getBlockByHash(trimmed);
-            if (!block.isEmpty()) {
-                blocks.append(block);
-            }
-            const QVariantMap tx = getTransaction(trimmed);
-            if (!tx.isEmpty()) {
-                transactions.append(tx);
-            }
-        }
-
-        // Account ids are Base58 only (a hex string is a block/tx hash, not an
-        // account). getAccount injects the id, so a payload with only that one
-        // field means "not found".
-        const QString accountId = accountIdOrEmpty(trimmed);
-        if (!accountId.isEmpty()) {
-            const QVariantMap account = getAccount(accountId);
-            if (account.size() > 1) {
-                accounts.append(account);
-            }
-        }
-
-        bool ok = false;
-        const quint64 blockId = trimmed.toULongLong(&ok);
-        if (ok) {
-            const QVariantMap block = getBlockById(QString::number(blockId));
-            if (!block.isEmpty()) {
-                const bool duplicate = std::any_of(blocks.cbegin(), blocks.cend(), [blockId](const QVariant& e) {
-                    return e.toMap().value(QStringLiteral("blockId")).toULongLong() == blockId;
-                });
-                if (!duplicate) {
-                    blocks.append(block);
-                }
-            }
-        }
-    }
-
-    QVariantMap results;
-    results.insert(QStringLiteral("blocks"), blocks);
-    results.insert(QStringLiteral("transactions"), transactions);
-    results.insert(QStringLiteral("accounts"), accounts);
-    return results;
-}
-
-bool ExplorerService::applySyncStatus(const QString& json) {
-    const SyncStatus parsed = parseSyncStatus(json);
-
-    // A start that fails after start_sequencer returned success is reported only here, so the
-    // reason a failed call recorded is kept.
-    if (parsed.startErrorCode != 0 && m_lastStartError.isEmpty()) {
-        m_lastStartError = startErrorMessage(parsed.startErrorCode);
-    }
-    publishSyncStatus(parsed);
-    return parsed.state == QLatin1String("CaughtUp");
-}
-
-quint64 ExplorerService::applyBlockIdStatus(const QString& json) {
-    const SyncStatus parsed = parseSyncStatusFromLatestBlockId(json);
-    publishSyncStatus(parsed);
-    return parsed.blockId;
-}
-
-void ExplorerService::publishSyncStatus(const SyncStatus& parsed) {
-    // A stopped sequencer reports no reason itself — carry the remembered start
-    // error into the banner's status.
-    QString errorMsg = parsed.error;
-    if (parsed.state == QLatin1String("Stopped") && !m_lastStartError.isEmpty()) {
-        errorMsg = m_lastStartError;
-    }
-
-    // While the launch auto-start is still retrying against a booting module,
-    // an empty status is expected — present it as booting, not "not running".
-    QString shownState = parsed.state;
-    if (parsed.state == QLatin1String("Stopped") && m_autoStartRetriesLeft > 0 && errorMsg.isEmpty()) {
-        shownState = QStringLiteral("Starting");
-    }
-
-    QVariantMap status;
-    status.insert(QStringLiteral("state"), shownState);
-    status.insert(QStringLiteral("blockId"), static_cast<qulonglong>(parsed.blockId));
-    status.insert(QStringLiteral("replayedSlot"), static_cast<qulonglong>(parsed.replayedSlot));
-    status.insert(QStringLiteral("targetSlot"), static_cast<qulonglong>(parsed.targetSlot));
-    status.insert(QStringLiteral("error"), errorMsg);
-    status.insert(QStringLiteral("nodeReachable"), m_nodeReachable);
+    m_node = node;
+    QVariantMap status = m_syncStatus;
+    status.insert(QStringLiteral("node"), node);
     status.insert(QStringLiteral("nodeUrl"), m_nodeUrl);
     setSyncStatus(status);
-
-    // Keep the legacy health indicator in step with the richer status. Stalled
-    // means ingestion is parked on a bad block — unhealthy, even though the L1
-    // connection itself is fine.
-    if (parsed.state == QLatin1String("Error") || parsed.state == QLatin1String("Stalled")) {
-        setConnectionStatus(QStringLiteral("Error"));
-    } else if (parsed.state == QLatin1String("Syncing") || parsed.state == QLatin1String("CaughtUp")) {
-        setConnectionStatus(QStringLiteral("Connected"));
-    } else {
-        setConnectionStatus(QStringLiteral("Connecting"));
-    }
 }
 
 void ExplorerService::setLezBusy(bool busy) {
     m_lezBusy = busy;
-    if (!busy)
+    if (!busy) {
         m_lezBusyUntilMs = QDateTime::currentMSecsSinceEpoch() + kLezBusyGraceMs;
+    }
 }
 
-void ExplorerService::pollTip() {
-    if (m_pollInFlight)
-        return; // the previous poll is still waiting for its answer
-    if (!m_indexerUrl.isEmpty()) {
-        // The network's indexer: ask without waiting, so the poll timer, the wallet and
-        // the pages keep running, and only one poll is ever in flight.
-        m_pollInFlight = true;
-        const QString url = m_indexerUrl;
-        indexerCallAsync(QStringLiteral("getLastFinalizedBlockId"), QJsonArray{},
-                         [this, url](bool ok, const QJsonValue& v) {
-            // The source changed meanwhile: setIndexerUrl already freed the slot, and a newer
-            // poll may hold it now, so leave the flag alone.
-            if (url != m_indexerUrl) return;
-            const QString json = (ok && !v.isNull())
-                ? QString::number(static_cast<qulonglong>(v.toDouble())) : QString();
-            const quint64 tip = applyBlockIdStatus(json);
-            // An indexer says how it's doing (CaughtUp, Syncing, Stalled...): show that,
-            // not the "syncing" a bare block id reads as.
-            indexerCallAsync(QStringLiteral("getStatus"), QJsonArray{},
-                             [this, url, tip](bool sok, const QJsonValue& sv) {
-                if (url != m_indexerUrl) return;
-                if (sok) {
-                    const QJsonObject st = sv.toObject();
-                    QVariantMap status;
-                    const QString state = st.value(QStringLiteral("state")).toString();
-                    status.insert(QStringLiteral("state"), state.isEmpty() ? QStringLiteral("Syncing") : state);
-                    status.insert(QStringLiteral("blockId"),
-                                  static_cast<qulonglong>(st.value(QStringLiteral("indexed_block_id")).toDouble()));
-                    const QString err = st.value(QStringLiteral("last_error")).toString();
-                    const QString stall = st.value(QStringLiteral("stall_reason")).toString();
-                    status.insert(QStringLiteral("error"), !err.isEmpty() ? err : stall);
-                    setSyncStatus(status);
-                    setConnectionStatus(state == QLatin1String("Stalled") || !err.isEmpty()
-                                        ? QStringLiteral("Error") : QStringLiteral("Connected"));
-                }
-                advanceFeed(tip);
-                m_pollInFlight = false;
-            });
-        });
+// ---- Settings -------------------------------------------------------------------------------
+
+void ExplorerService::applyConfigJson(const QString& json) {
+    const QString trimmed = json.trimmed();
+    if (trimmed.isEmpty()) {
+        emit settingsAnswered(QStringLiteral("save"), QStringLiteral("empty"), 0);
         return;
     }
-
-    m_pollInFlight = true;
-    quint64 tip = 0;
-    QString statusJson;
-    const bool lezBusy = m_lezBusy || QDateTime::currentMSecsSinceEpoch() < m_lezBusyUntilMs;
-    {
-        // lez_core 0.8 getStatus says whether the in-app sequencer runs (Starting,
-        // Syncing, Online) even before it has a finalized block. State queries fail
-        // until the executor is online, so only then ask for the tip the feed pages from.
-        statusJson = m_modules->lez_core.getStatus();
-        // lez_core is proving: no answer is not "stopped". Keep the status, height and
-        // blocks shown until it answers again.
-        if (statusJson.isEmpty() && lezBusy) {
-            m_pollInFlight = false;
-            return;
-        }
-        const bool online = applySyncStatus(statusJson);
-        tip = online ? m_modules->lez_core.getLastFinalizedBlockId().trimmed().toULongLong() : 0;
-        if (++m_pollsSinceProbe >= kNodeProbePolls) {
-            m_pollsSinceProbe = 0;
-            probeNode();
-        }
+    // Invalid JSON is refused up front, so the follower never starts from garbage.
+    QJsonParseError parseError;
+    QJsonDocument::fromJson(trimmed.toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError) {
+        emit settingsAnswered(QStringLiteral("save"), QStringLiteral("bad_json"), parseError.offset);
+        return;
     }
-
-    // Launch auto-start retry: an empty status means no sequencer is running —
-    // either the module was still booting when onContextReady's start call
-    // fired (the typed call silently no-ops then) or the start failed. Retry
-    // on every poll while the module answers nothing; a failed start hands over
-    // to the slower retry below, so a node that comes up later is picked up.
-    if (m_indexerUrl.isEmpty()) {
-        if (m_autoStartRetriesLeft > 0) {
-            if (!statusJson.isEmpty()) {
-                m_autoStartRetriesLeft = 0;
-            } else if (--m_autoStartRetriesLeft > 0 && !startSequencerFromFile()) {
-                m_autoStartRetriesLeft = 0;
-            }
-        } else if (parseSyncStatus(statusJson).state == QLatin1String("Stopped") && !m_lastStartError.isEmpty()) {
-            // No sequencer runs and the last start failed, so start again until one succeeds.
-            if (++m_pollsSinceFailedStart >= kFailedStartRetryPolls) {
-                m_pollsSinceFailedStart = 0;
-                startSequencerFromFile();
-            }
-        } else {
-            m_pollsSinceFailedStart = 0;
-        }
+    if (!writeConfigFile(json)) {
+        emit settingsAnswered(QStringLiteral("save"), QStringLiteral("write_failed"), 0);
+        return;
     }
-    advanceFeed(tip);
-    m_pollInFlight = false;
+    setConfigText(json);
+
+    // Only the follower reads this config. With the network's indexer as the source (or no
+    // source), it is saved for when the wallet moves to a network that uses the follower, and
+    // nothing is started.
+    if (m_source != kSourceNode) {
+        emit settingsAnswered(QStringLiteral("save"), QStringLiteral("saved"), 0);
+        return;
+    }
+    // The edit may point the follower at another node: its store and tip start over.
+    resetPollBaseline();
+    clearBlockFeed();
+    startFollower([this](int startError) {
+        emit settingsAnswered(QStringLiteral("save"),
+                              startError == 0 ? QStringLiteral("started") : QStringLiteral("start_failed"),
+                              startError);
+    });
 }
 
-void ExplorerService::advanceFeed(quint64 tip) {
-    // Publish the tip on every poll, including 0. The sequencer namespaces its
-    // store per channel, so pointing it at a different channel reports "nothing
-    // indexed" — keeping the previous channel's height published would leave the
-    // banner claiming a block the sequencer no longer has.
+void ExplorerService::resetSequencerCache() {
+    // reset_storage reads the channel from the saved config: without one there is nothing to
+    // reset against.
+    if (readConfigFile().trimmed().isEmpty()) {
+        emit settingsAnswered(QStringLiteral("reset_cache"), QStringLiteral("no_config"), 0);
+        return;
+    }
+    // reset_storage stops the follower and deletes its store. In node mode it is started again
+    // from the saved config and re-reads the chain from scratch: the way out of a store left
+    // stale by a chain reset. Otherwise the follower isn't used here and stays stopped.
+    const QPointer<ExplorerService> self(this);
+    const quint64 gen = m_generation;
+    m_modules->lez_core.reset_storageAsync(configFilePath(), false, [self, gen](qlonglong code) {
+        if (!self) {
+            return;
+        }
+        if (code != 0) {
+            emit self->settingsAnswered(QStringLiteral("reset_cache"), QStringLiteral("reset_failed"), code);
+            return;
+        }
+        self->m_followerStarted = false;
+        if (self->m_source != kSourceNode || gen != self->m_generation) {
+            emit self->settingsAnswered(QStringLiteral("reset_cache"), QStringLiteral("deleted"), 0);
+            return;
+        }
+        self->resetPollBaseline();
+        self->clearBlockFeed();
+        self->startFollower([self](int startError) {
+            if (self) {
+                emit self->settingsAnswered(QStringLiteral("reset_cache"),
+                                            startError == 0 ? QStringLiteral("restarted") : QStringLiteral("start_failed"),
+                                            startError);
+            }
+        });
+    });
+}
+
+// ---- The follower ---------------------------------------------------------------------------
+
+void ExplorerService::initRustLoggerIfAsked() {
+    if (m_loggerInitialised) {
+        return;
+    }
+    m_loggerInitialised = true;
+    const QString level = qEnvironmentVariable(kRustLogEnv).trimmed();
+    if (!level.isEmpty()) {
+        qInfo() << "ExplorerService: Rust logging on at" << level << "(" << kRustLogEnv << ")";
+        m_modules->lez_core.init_loggerAsync(level, []() {});
+    }
+}
+
+// Start (or restart) the follower from the saved config, on the network's channel. One start at
+// a time: a start asked for meanwhile runs when this one ends, and every caller's `done` gets the
+// outcome of the last (0, or a startError).
+void ExplorerService::startFollower(std::function<void(int)> done) {
+    if (done) {
+        m_startWaiters.push_back(std::move(done));
+    }
+    if (m_startInFlight) {
+        m_startAgain = true;
+        return;
+    }
+    m_startInFlight = true;
+    m_startAgain = false;
+    const quint64 gen = m_generation;
+    const QPointer<ExplorerService> self(this);
+
+    normalizeConfigFile();
+    initRustLoggerIfAsked();
+
+    // stop_sequencer, then start_sequencer with the config: a restart that picks up Settings
+    // edits. The rpc server gets a port the kernel picks: the Explorer reads through lez_core,
+    // and the default 127.0.0.1:3040 is where a local LEZ sequencer (the wallet's "Local"
+    // network) listens.
+    const QString config = configFilePath();
+    auto run = [self, gen, config]() {
+        self->m_modules->lez_core.stop_sequencerAsync([self, gen, config](qlonglong) {
+            if (!self) {
+                return;
+            }
+            const QString overrides = compactJson(QJsonObject{
+                {QStringLiteral("config"), config},
+                {QStringLiteral("rpc_listen_address"), QStringLiteral("127.0.0.1:0")},
+            });
+            self->m_modules->lez_core.start_sequencerAsync(QString(), overrides, [self, gen, config](qlonglong code) {
+                if (!self) {
+                    return;
+                }
+                if (code != 4) {
+                    self->finishStart(gen, static_cast<int>(code));
+                    return;
+                }
+                // 4 covers a refused config and an unreachable node alike. lez_core has no config
+                // check, so set up a throwaway home from it: that parses it and starts nothing.
+                auto scratch = std::make_shared<QTemporaryDir>();
+                if (!scratch->isValid()) {
+                    self->finishStart(gen, 4);
+                    return;
+                }
+                self->m_modules->lez_core.setup_sequencerAsync(
+                    scratch->filePath(QStringLiteral("home")), setupArgs(config),
+                    [self, gen, scratch](QString result) {
+                        if (self) {
+                            self->finishStart(gen, result.isEmpty() ? int(ExplorerStartError::ConfigRefused) : 4);
+                        }
+                    });
+            });
+        });
+    };
+
+    // lez_core 0.8 runs the follower out of its own home (an empty home means its
+    // sequencer_dir(), where reset_storage looks too). The home is set up once: it holds the
+    // channel signing key start_sequencer asks for.
+    auto setUpThenRun = [self, gen, config, run]() {
+        self->m_modules->lez_core.is_sequencer_set_upAsync(QString(), [self, gen, config, run](bool setUp) {
+            if (!self) {
+                return;
+            }
+            if (setUp) {
+                run();
+                return;
+            }
+            self->m_modules->lez_core.setup_sequencerAsync(QString(), setupArgs(config), [self, gen, run](QString result) {
+                if (!self) {
+                    return;
+                }
+                if (result.isEmpty()) {
+                    self->finishStart(gen, ExplorerStartError::HomeSetupFailed);
+                } else {
+                    run();
+                }
+            });
+        });
+    };
+    // A call made before lez_core listens comes back as a default (false, "", 0), which would
+    // read as a failed setup: version() is "" then, so it is asked first.
+    m_modules->lez_core.versionAsync([self, gen, setUpThenRun](QString version) {
+        if (!self) {
+            return;
+        }
+        if (version.isEmpty()) {
+            self->finishStart(gen, ExplorerStartError::NotReady);
+        } else {
+            setUpThenRun();
+        }
+    });
+}
+
+void ExplorerService::finishStart(quint64 gen, int startError) {
+    m_startInFlight = false;
+    if (startError == 0) {
+        m_followerStarted = true;
+    }
+    if (m_source != kSourceNode) {
+        // The network moved on while this start ran: nothing reads the follower now.
+        if (startError == 0) {
+            stopFollower();
+        }
+    } else if (gen == m_generation && startError != ExplorerStartError::NotReady) {
+        // Not ready isn't a failure: the launch retries go on.
+        m_lastStartError = startError;
+        if (startError != 0) {
+            m_autoStartRetriesLeft = 0;
+        }
+    }
+    if (m_startAgain && m_source == kSourceNode) {
+        startFollower();
+        return;
+    }
+    m_startAgain = false;
+    auto waiters = std::move(m_startWaiters);
+    m_startWaiters.clear();
+    for (const auto& waiter : waiters) {
+        waiter(startError);
+    }
+}
+
+void ExplorerService::stopFollower() {
+    m_followerStarted = false;
+    // The client skips a call with no callback: this one has one that does nothing.
+    m_modules->lez_core.stop_sequencerAsync([](qlonglong) {});
+}
+
+// ---- The tip poll ---------------------------------------------------------------------------
+
+void ExplorerService::pollTip() {
+    if (m_pollInFlight && QDateTime::currentMSecsSinceEpoch() - m_pollStartedMs < kPollStuckMs) {
+        return; // the previous poll is still waiting for its answer
+    }
+    m_pollStartedMs = QDateTime::currentMSecsSinceEpoch();
+    if (m_source == kSourceIndexer) {
+        pollIndexer();
+    } else if (m_source == kSourceNode) {
+        pollNode();
+    }
+    // Waiting / Unavailable: nothing to read; setNetwork published the state.
+}
+
+void ExplorerService::endPoll(quint64 gen) {
+    if (gen != m_generation) {
+        return; // setNetwork freed the slot already, and a newer poll may hold it
+    }
+    m_pollInFlight = false;
+    if (m_pollAgain) {
+        m_pollAgain = false;
+        pollTip();
+    }
+}
+
+// The indexer's tip and status, asked together and published once both have answered: one
+// status per poll, so the chip never flips between the two (review on #72).
+void ExplorerService::pollIndexer() {
+    m_pollInFlight = true;
+    const quint64 gen = m_generation;
+    struct Answers {
+        int pending = 2;
+        bool tipOk = false;
+        quint64 tip = 0;
+        bool statusOk = false;
+        QJsonObject status;
+    };
+    auto answers = std::make_shared<Answers>();
+    auto finish = [this, gen, answers]() {
+        if (gen != m_generation || --answers->pending > 0) {
+            return;
+        }
+        if (!answers->tipOk) {
+            // No answer: say so, and keep the feed and height shown until it answers again.
+            publishStatus(SyncStatus{ExplorerState::Unreachable});
+            endPoll(gen);
+            return;
+        }
+        SyncStatus status = parseIndexerStatus(answers->statusOk, answers->status);
+        if (!answers->statusOk) {
+            status.state = ExplorerState::Error;
+        }
+        if (status.blockId == 0) {
+            status.blockId = answers->tip;
+        }
+        publishStatus(status);
+        advanceFeed(answers->tip, gen, [this, gen]() { endPoll(gen); });
+    };
+    indexerCall(QStringLiteral("getLastFinalizedBlockId"), QJsonArray{}, [answers, finish](bool ok, const QJsonValue& v) {
+        answers->tipOk = ok && !v.isNull();
+        answers->tip = jsonU64(v);
+        finish();
+    });
+    indexerCall(QStringLiteral("getStatus"), QJsonArray{}, [answers, finish](bool ok, const QJsonValue& v) {
+        answers->statusOk = ok && v.isObject();
+        answers->status = v.toObject();
+        if (answers->statusOk) {
+            const QString err = jsonStr(answers->status.value(QStringLiteral("last_error")));
+            const QString stall = jsonStr(answers->status.value(QStringLiteral("stall_reason")));
+            if (!err.isEmpty() || !stall.isEmpty()) {
+                qInfo() << "ExplorerService: indexer reports" << err << stall;
+            }
+        }
+        finish();
+    });
+}
+
+void ExplorerService::pollNode() {
+    m_pollInFlight = true;
+    const quint64 gen = m_generation;
+    const QPointer<ExplorerService> self(this);
+    if (++m_pollsSinceProbe >= kNodeProbePolls) {
+        m_pollsSinceProbe = 0;
+        probeNode();
+    }
+    // lez_core 0.8's getStatus says whether the follower runs (Starting, Bootstrapping, Online)
+    // even before it has a finalized block. State queries fail until it is online, so only then
+    // is the tip asked for.
+    m_modules->lez_core.getStatusAsync([self, gen](QString json) {
+        if (!self || gen != self->m_generation) {
+            return;
+        }
+        const bool lezBusy = self->m_lezBusy || QDateTime::currentMSecsSinceEpoch() < self->m_lezBusyUntilMs;
+        // lez_core is proving: no answer is not "stopped". Keep what is shown.
+        if (json.isEmpty() && lezBusy) {
+            self->endPoll(gen);
+            return;
+        }
+        const SyncStatus status = parseSyncStatus(json);
+        if (status.state == ExplorerState::StartFailed) {
+            // A start that failed after start_sequencer returned is reported only here.
+            self->m_lastStartError = status.startError;
+        }
+
+        // The launch start: an empty status means no follower runs, either because lez_core
+        // was still booting when it was asked (the call returns a default then) or because the
+        // start failed. Tried on every poll while lez_core says nothing; then, after a failed
+        // start, every few polls, so a node that comes up later is picked up.
+        if (self->m_autoStartRetriesLeft > 0) {
+            if (!json.isEmpty()) {
+                self->m_autoStartRetriesLeft = 0;
+            } else if (--self->m_autoStartRetriesLeft > 0 && !self->m_startInFlight) {
+                self->startFollower();
+            }
+        } else if ((status.state == ExplorerState::Stopped || status.state == ExplorerState::StartFailed)
+                   && self->m_lastStartError != 0) {
+            if (++self->m_pollsSinceFailedStart >= kFailedStartRetryPolls && !self->m_startInFlight) {
+                self->m_pollsSinceFailedStart = 0;
+                self->startFollower();
+            }
+        } else {
+            self->m_pollsSinceFailedStart = 0;
+        }
+
+        self->publishStatus(status);
+        if (status.state != ExplorerState::UpToDate) {
+            self->advanceFeed(0, gen, [self, gen]() { if (self) self->endPoll(gen); });
+            return;
+        }
+        self->m_modules->lez_core.getLastFinalizedBlockIdAsync([self, gen](QString tipText) {
+            if (!self || gen != self->m_generation) {
+                return;
+            }
+            self->advanceFeed(tipText.trimmed().toULongLong(), gen, [self, gen]() { if (self) self->endPoll(gen); });
+        });
+    });
+}
+
+void ExplorerService::advanceFeed(quint64 tip, quint64 gen, const std::function<void()>& done) {
+    // The tip is published on every poll, 0 included: the follower's store is per channel, so
+    // after a switch the previous channel's height would claim a block it no longer has.
     setChainHeight(static_cast<qlonglong>(tip));
 
     if (tip == 0) {
-        // No finalized block yet (starting / syncing from genesis, or stopped);
-        // syncStatus already conveys which. Drop any feed left over from the
-        // chain we were indexing before, so the list agrees with the height we
-        // just published, and re-baseline so the next block refills it.
+        // No finalized block yet (starting, catching up from genesis, or stopped). Drop any feed
+        // left from before, so the list agrees with the height, and start over at the next block.
         if (m_polledOnce || !m_recentBlocks.isEmpty()) {
             m_lastPolledTip = 0;
             m_polledOnce = false;
             clearBlockFeed();
         }
+        done();
         return;
     }
-
-    // First successful poll: fill the feed and baseline without double-loading.
-    if (!m_polledOnce) {
+    // First poll with a tip, a tip that went back (the store was wiped or the chain reset), or a
+    // gap too big to fill block by block: rebuild the feed.
+    if (!m_polledOnce || tip < m_lastPolledTip || tip - m_lastPolledTip > kGapRebuildThreshold) {
         m_polledOnce = true;
         m_lastPolledTip = tip;
-        refreshBlocks();
+        rebuildFeed(gen, done);
         return;
     }
-
     if (tip == m_lastPolledTip) {
+        done();
         return;
     }
-
-    // Tip moved backwards: the store was wiped and re-indexed under us (chain
-    // reset, or a restart onto another channel that we didn't drive). Rebuild
-    // rather than wait for the new chain to grow past the old tip, which would
-    // leave the feed showing blocks that no longer exist.
-    if (tip < m_lastPolledTip) {
-        m_lastPolledTip = tip;
-        refreshBlocks();
-        return;
-    }
-
-    // Large jump / gap: rebuild the recent list from the backend.
-    if (tip - m_lastPolledTip > kGapRebuildThreshold) {
-        m_lastPolledTip = tip;
-        refreshBlocks();
-        return;
-    }
-
-    // Contiguous growth: fetch the new heads and prepend (newest first).
-    for (quint64 id = m_lastPolledTip + 1; id <= tip; ++id) {
-        // Never the same block twice: a block already in the feed stays where it is.
-        if (m_newestLoadedId != 0 && id <= m_newestLoadedId)
-            continue;
-        const QVariantMap block = fetchBlock(id);
-        if (!block.isEmpty()) {
-            m_recentBlocks.prepend(block);
-            if (id > m_newestLoadedId) {
-                m_newestLoadedId = id;
+    // Contiguous growth: the new heads in one read (getBlocks answers newest first, ids < before).
+    const quint64 from = m_lastPolledTip;
+    readBlocks(QString::number(tip + 1), static_cast<int>(tip - from), [this, gen, tip, done](bool ok, const QString& json) {
+        if (gen != m_generation) {
+            return;
+        }
+        if (ok) {
+            QVariantList fresh;
+            for (const QVariant& entry : blockArrayJsonToList(json)) {
+                // Never the same block twice: one already in the feed stays where it is.
+                const quint64 id = entry.toMap().value(QStringLiteral("blockId")).toULongLong();
+                if (id > m_newestLoadedId) {
+                    fresh.append(entry);
+                }
             }
-            if (m_oldestLoadedId == 0) {
+            if (!fresh.isEmpty()) {
+                m_newestLoadedId = fresh.first().toMap().value(QStringLiteral("blockId")).toULongLong();
+                if (m_oldestLoadedId == 0) {
+                    m_oldestLoadedId = fresh.last().toMap().value(QStringLiteral("blockId")).toULongLong();
+                }
+                setRecentBlocks(fresh + m_recentBlocks);
+            }
+            m_lastPolledTip = tip; // a failed read is tried again at the next poll
+        }
+        done();
+    });
+}
+
+void ExplorerService::rebuildFeed(quint64 gen, const std::function<void()>& done) {
+    readBlocks(QString(), kFeedPage, [this, gen, done](bool ok, const QString& json) {
+        if (gen != m_generation) {
+            return;
+        }
+        if (!ok) {
+            m_polledOnce = false; // tried again at the next poll
+            done();
+            return;
+        }
+        const QVariantList blocks = blockArrayJsonToList(json);
+        m_newestLoadedId = 0;
+        m_oldestLoadedId = 0;
+        for (const QVariant& entry : blocks) {
+            const quint64 id = entry.toMap().value(QStringLiteral("blockId")).toULongLong();
+            m_newestLoadedId = std::max(m_newestLoadedId, id);
+            if (m_oldestLoadedId == 0 || id < m_oldestLoadedId) {
                 m_oldestLoadedId = id;
             }
         }
+        setRecentBlocks(blocks);
+        done();
+    });
+}
+
+void ExplorerService::refreshBlocks() {
+    // The next poll rebuilds the feed; now, unless one is in flight (then right after it).
+    m_polledOnce = false;
+    if (m_pollInFlight) {
+        m_pollAgain = true;
+    } else {
+        pollTip();
     }
-    m_lastPolledTip = tip;
-    setRecentBlocks(m_recentBlocks);
+}
+
+void ExplorerService::loadMoreBlocks() {
+    if (m_loadMoreInFlight || m_oldestLoadedId <= 1) {
+        return; // one at a time; nothing older than genesis
+    }
+    m_loadMoreInFlight = true;
+    const quint64 gen = m_generation;
+    const quint64 oldest = m_oldestLoadedId;
+    readBlocks(QString::number(oldest), kFeedPage, [this, gen, oldest](bool ok, const QString& json) {
+        if (gen != m_generation) {
+            return;
+        }
+        m_loadMoreInFlight = false;
+        // The feed was rebuilt meanwhile: these don't continue it.
+        if (!ok || oldest != m_oldestLoadedId) {
+            return;
+        }
+        QVariantList older;
+        for (const QVariant& entry : blockArrayJsonToList(json)) {
+            const quint64 id = entry.toMap().value(QStringLiteral("blockId")).toULongLong();
+            if (id != 0 && id < m_oldestLoadedId) {
+                older.append(entry);
+                m_oldestLoadedId = id;
+            }
+        }
+        if (!older.isEmpty()) {
+            setRecentBlocks(m_recentBlocks + older);
+        }
+    });
 }
 
 void ExplorerService::resetPollBaseline() {
     m_lastPolledTip = 0;
     m_polledOnce = false;
-    // The height is published, so it must be dropped here too — otherwise the
-    // previous chain's tip stays on the banner until (and unless) a poll on the
-    // new chain overwrites it.
+    // The height is published, so it goes too: else the previous chain's tip stays shown until a
+    // poll on the new one overwrites it.
     setChainHeight(0);
 }
 
 void ExplorerService::clearBlockFeed() {
-    m_recentBlocks.clear();
     m_newestLoadedId = 0;
     m_oldestLoadedId = 0;
-    setRecentBlocks(m_recentBlocks);
+    if (!m_recentBlocks.isEmpty()) {
+        setRecentBlocks({});
+    }
 }
 
-QVariantMap ExplorerService::fetchBlock(quint64 blockId) {
-    return blockJsonToMap(srcGetBlockById(QString::number(blockId)));
-}
+// ---- Pages and search -----------------------------------------------------------------------
 
-QVariantList ExplorerService::parseBlockArrayJson(const QString& json) const {
-    if (json.isEmpty()) {
-        return {};
-    }
-    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
-    if (!doc.isArray()) {
-        return {};
-    }
-
-    QVariantList blocks;
-    const QJsonArray array = doc.array();
-    blocks.reserve(array.size());
-    for (const auto& item : array) {
-        const QVariantMap block = blockObjectToMap(item.toObject());
-        if (!block.isEmpty()) {
-            blocks.append(block);
+void ExplorerService::loadPage(const QString& key, const QString& type, const QString& param) {
+    const quint64 gen = m_generation;
+    // An answer from a source that has since changed is dropped: the view asks again for the
+    // page shown when the source changes.
+    const auto answer = [this, gen, key](const QString& part, const QVariant& value) {
+        if (gen == m_generation) {
+            emit pageLoaded(key, part, value);
         }
+    };
+    if (type == QLatin1String("block")) {
+        readBlockById(param, [answer](bool, const QString& json) { answer(QStringLiteral("value"), blockJsonToMap(json)); });
+    } else if (type == QLatin1String("tx")) {
+        readTransaction(param, [answer](bool, const QString& json) { answer(QStringLiteral("value"), txJsonToMap(json)); });
+    } else if (type == QLatin1String("account")) {
+        readAccount(param, [answer, param](bool, const QString& json) {
+            answer(QStringLiteral("value"), accountJsonToMap(param, json));
+        });
+        readNewestTxs(param, [answer](const QVariantList& txs) { answer(QStringLiteral("txs"), txs); });
+    } else {
+        answerLater([answer](bool, const QString&) { answer(QStringLiteral("value"), QVariantMap()); });
     }
-    return blocks;
+}
+
+void ExplorerService::search(int ticket, const QString& query) {
+    // Every lookup the query could be, all at once; one answer when the last returns.
+    struct Results {
+        int pending = 0;
+        QVariantMap blockByHash;
+        QVariantMap blockById;
+        QVariantMap tx;
+        QVariantMap account;
+    };
+    auto results = std::make_shared<Results>();
+    const QPointer<ExplorerService> self(this);
+    auto finish = [self, results, ticket, query]() {
+        if (!self || --results->pending > 0) {
+            return;
+        }
+        QVariantList blocks;
+        if (!results->blockByHash.isEmpty()) {
+            blocks.append(results->blockByHash);
+        }
+        if (!results->blockById.isEmpty()
+            && results->blockById.value(QStringLiteral("blockId")) != results->blockByHash.value(QStringLiteral("blockId"))) {
+            blocks.append(results->blockById);
+        }
+        QVariantMap out;
+        out.insert(QStringLiteral("blocks"), blocks);
+        out.insert(QStringLiteral("transactions"), results->tx.isEmpty() ? QVariantList() : QVariantList{results->tx});
+        // The account map always names the id asked for: only more than that means it was found.
+        out.insert(QStringLiteral("accounts"),
+                   results->account.size() > 1 ? QVariantList{results->account} : QVariantList());
+        emit self->searchAnswered(ticket, query, out);
+    };
+
+    const QString trimmed = query.trimmed();
+    static const QRegularExpression hashRegex(QStringLiteral("^[0-9a-fA-F]{64}$"));
+    const bool isHash = hashRegex.match(trimmed).hasMatch();
+    const QString accountId = accountIdOrEmpty(trimmed);
+    bool isNumber = false;
+    const quint64 blockId = trimmed.toULongLong(&isNumber);
+    results->pending = 1 + (isHash ? 2 : 0) + (accountId.isEmpty() ? 0 : 1) + (isNumber ? 1 : 0);
+
+    if (isHash) {
+        readBlockByHash(trimmed, [results, finish](bool, const QString& json) {
+            results->blockByHash = blockJsonToMap(json);
+            finish();
+        });
+        readTransaction(trimmed, [results, finish](bool, const QString& json) {
+            results->tx = txJsonToMap(json);
+            finish();
+        });
+    }
+    // Account ids are Base58 only: a hex string is a block or transaction hash.
+    if (!accountId.isEmpty()) {
+        readAccount(accountId, [results, finish, accountId](bool, const QString& json) {
+            results->account = accountJsonToMap(accountId, json);
+            finish();
+        });
+    }
+    if (isNumber) {
+        readBlockById(QString::number(blockId), [results, finish](bool, const QString& json) {
+            results->blockById = blockJsonToMap(json);
+            finish();
+        });
+    }
+    // The extra count taken above: the answer never goes before every read has been asked.
+    answerLater([finish](bool, const QString&) { finish(); });
+}
+
+// An account's newest transactions, newest first (see explorer::NewestTxsProbe).
+void ExplorerService::readNewestTxs(const QString& accountId, std::function<void(const QVariantList&)> done) {
+    auto probe = std::make_shared<NewestTxsProbe>(kAccountTxs);
+    auto reads = std::make_shared<int>(0);
+    auto lastPage = std::make_shared<QPair<quint64, QVariantList>>(0, QVariantList());
+    auto step = std::make_shared<std::function<void()>>();
+    const QPointer<ExplorerService> self(this);
+    const auto finishWith = [done](QVariantList txs) {
+        std::reverse(txs.begin(), txs.end());
+        done(txs);
+    };
+    *step = [self, accountId, probe, reads, lastPage, step, finishWith]() {
+        if (!self) {
+            return;
+        }
+        if (probe->done()) {
+            const quint64 offset = probe->finalOffset();
+            const quint64 want = std::min(probe->count(), probe->limit());
+            if (lastPage->first == offset && static_cast<quint64>(lastPage->second.size()) == want) {
+                finishWith(lastPage->second);
+                *step = nullptr; // break the cycle
+                return;
+            }
+            self->readTxsByAccount(accountId, offset, probe->limit(), [finishWith, step](bool, const QString& json) {
+                finishWith(txArrayJsonToList(json));
+                *step = nullptr;
+            });
+            return;
+        }
+        if (++*reads > kProbeMaxReads) {
+            finishWith(lastPage->second);
+            *step = nullptr;
+            return;
+        }
+        const quint64 offset = probe->nextOffset();
+        self->readTxsByAccount(accountId, offset, probe->limit(), [probe, lastPage, step, offset](bool, const QString& json) {
+            const QVariantList txs = txArrayJsonToList(json);
+            *lastPage = qMakePair(offset, txs);
+            probe->answered(offset, static_cast<quint64>(txs.size()));
+            if (*step) {
+                (*step)();
+            }
+        });
+    };
+    (*step)();
+}
+
+// ---- The reads, from the current source ------------------------------------------------------
+
+void ExplorerService::answerLater(JsonDone done) {
+    QTimer::singleShot(0, this, [done = std::move(done)]() { done(false, QString()); });
 }
 
 namespace {
-    // The writable path where the edited config JSON is persisted and the sequencer
-    // is started from (so the UI never deals with paths). Same logic, shared by the
-    // const and non-const accessors.
-    QString resolveConfigFilePath() {
-        QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-        if (dir.isEmpty()) {
-            dir = QDir::tempPath();
+// lez_core answers "" when it couldn't read (not started, not found, a call that failed).
+std::function<void(QString)> coreDone(const QPointer<ExplorerService>& self, std::function<void(bool, const QString&)> done) {
+    return [self, done = std::move(done)](QString json) {
+        if (self) {
+            done(!json.trimmed().isEmpty(), json);
         }
-        return QDir(dir).filePath(QStringLiteral("sequencer_config.json"));
+    };
+}
+} // namespace
+
+void ExplorerService::readBlocks(const QString& before, int limit, JsonDone done) {
+    if (m_source == kSourceNode) {
+        m_modules->lez_core.getBlocksAsync(before, QString::number(limit), coreDone(this, std::move(done)));
+    } else if (m_source == kSourceIndexer) {
+        QJsonArray params{before.isEmpty() ? QJsonValue() : QJsonValue(before.toLongLong()), limit};
+        indexerCall(QStringLiteral("getBlocks"), params, [done = std::move(done)](bool ok, const QJsonValue& v) {
+            QJsonArray out;
+            for (const auto& b : v.toArray()) {
+                out.append(indexerBlockToCore(b.toObject()));
+            }
+            done(ok && v.isArray(), compactJson(out));
+        });
+    } else {
+        answerLater(std::move(done));
     }
+}
+
+void ExplorerService::readBlockById(const QString& id, JsonDone done) {
+    if (m_source == kSourceNode) {
+        m_modules->lez_core.getBlockByIdAsync(id, coreDone(this, std::move(done)));
+    } else if (m_source == kSourceIndexer) {
+        indexerCall(QStringLiteral("getBlockById"), QJsonArray{id.toLongLong()}, [done = std::move(done)](bool ok, const QJsonValue& v) {
+            done(ok && v.isObject(), compactJson(indexerBlockToCore(v.toObject())));
+        });
+    } else {
+        answerLater(std::move(done));
+    }
+}
+
+void ExplorerService::readBlockByHash(const QString& hash, JsonDone done) {
+    if (m_source == kSourceNode) {
+        m_modules->lez_core.getBlockByHashAsync(hash, coreDone(this, std::move(done)));
+    } else if (m_source == kSourceIndexer) {
+        indexerCall(QStringLiteral("getBlockByHash"), QJsonArray{hash}, [done = std::move(done)](bool ok, const QJsonValue& v) {
+            done(ok && v.isObject(), compactJson(indexerBlockToCore(v.toObject())));
+        });
+    } else {
+        answerLater(std::move(done));
+    }
+}
+
+void ExplorerService::readTransaction(const QString& hash, JsonDone done) {
+    if (m_source == kSourceNode) {
+        m_modules->lez_core.getTransactionAsync(hash, coreDone(this, std::move(done)));
+    } else if (m_source == kSourceIndexer) {
+        indexerCall(QStringLiteral("getTransaction"), QJsonArray{hash}, [done = std::move(done)](bool ok, const QJsonValue& v) {
+            done(ok && v.isObject(), compactJson(indexerTxToCore(v.toObject())));
+        });
+    } else {
+        answerLater(std::move(done));
+    }
+}
+
+void ExplorerService::readAccount(const QString& accountId, JsonDone done) {
+    if (m_source == kSourceNode) {
+        m_modules->lez_core.getAccountAsync(accountId, coreDone(this, std::move(done)));
+    } else if (m_source == kSourceIndexer) {
+        indexerCall(QStringLiteral("getAccountSummary"), QJsonArray{accountId}, [done = std::move(done)](bool ok, const QJsonValue& v) {
+            done(ok && v.isObject(), compactJson(indexerAccountToCore(v.toObject())));
+        });
+    } else {
+        answerLater(std::move(done));
+    }
+}
+
+void ExplorerService::readTxsByAccount(const QString& accountId, quint64 offset, quint64 limit, JsonDone done) {
+    if (m_source == kSourceNode) {
+        m_modules->lez_core.getTransactionsByAccountAsync(accountId, QString::number(offset), QString::number(limit),
+                                                          coreDone(this, std::move(done)));
+    } else if (m_source == kSourceIndexer) {
+        const QJsonArray params{accountId, static_cast<qint64>(offset), static_cast<qint64>(limit)};
+        indexerCall(QStringLiteral("getTransactionsByAccount"), params, [done = std::move(done)](bool ok, const QJsonValue& v) {
+            QJsonArray out;
+            for (const auto& t : v.toArray()) {
+                out.append(indexerTxToCore(t.toObject()));
+            }
+            done(ok && v.isArray(), compactJson(out));
+        });
+    } else {
+        answerLater(std::move(done));
+    }
+}
+
+// TODO: the indexer is a stopgap. lez_core reads only from the follower it runs in-process and
+// can't read a remote indexer; upstream has since removed the indexer in favour of the
+// sequencer's own RPC (logos-execution-zone PR #1184). Once lez_core can read a network's
+// sequencer RPC (to be filed on logos-execution-zone-module), these reads move there and this
+// client goes.
+void ExplorerService::indexerCall(const QString& method, const QJsonArray& params,
+                                  std::function<void(bool, QJsonValue)> done) {
+    if (m_source != kSourceIndexer || m_network.indexerUrl.isEmpty()) {
+        QTimer::singleShot(0, this, [done = std::move(done)]() { done(false, {}); });
+        return;
+    }
+    if (!m_net) {
+        m_net = new QNetworkAccessManager(this);
+    }
+    QNetworkRequest req{QUrl(m_network.indexerUrl)};
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setTransferTimeout(kIndexerTimeoutMs);
+    const QJsonObject body{
+        {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+        {QStringLiteral("id"), 1},
+        {QStringLiteral("method"), method},
+        {QStringLiteral("params"), params},
+    };
+    QNetworkReply* reply = m_net->post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    // The reply belongs to this object's thread and dies with it: no callback outlives `this`.
+    connect(reply, &QNetworkReply::finished, this, [reply, done = std::move(done)]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            done(false, {});
+            return;
+        }
+        const QJsonObject resp = parseExact(reply->readAll()).object();
+        if (resp.contains(QStringLiteral("error")) || !resp.contains(QStringLiteral("result"))) {
+            done(false, {});
+            return;
+        }
+        done(true, resp.value(QStringLiteral("result")));
+    });
+}
+
+// ---- The Blockchain node ---------------------------------------------------------------------
+
+QString ExplorerService::nodeUrlFromConfig() const {
+    QString url = QJsonDocument::fromJson(readConfigFile().toUtf8())
+                      .object()
+                      .value(QStringLiteral("bedrock_config"))
+                      .toObject()
+                      .value(QStringLiteral("node_url"))
+                      .toString()
+                      .trimmed();
+    while (url.endsWith(QLatin1Char('/'))) {
+        url.chop(1);
+    }
+    return url;
+}
+
+// lez_core reports a missing Blockchain node only in its log (getStatus stays "Starting"), so the
+// node is asked directly; the answer goes out as syncStatus.node. Node mode only.
+void ExplorerService::probeNode() {
+    if (m_probeInFlight || m_source != kSourceNode) {
+        return;
+    }
+    const QString url = nodeUrlFromConfig();
+    if (url.isEmpty()) {
+        return;
+    }
+    m_nodeUrl = url;
+    if (!m_net) {
+        m_net = new QNetworkAccessManager(this);
+    }
+    QNetworkRequest req(QUrl(url + QStringLiteral("/cryptarchia/info")));
+    req.setTransferTimeout(kNodeProbeTimeoutMs);
+    m_probeInFlight = true;
+    const quint64 gen = m_generation;
+    QNetworkReply* reply = m_net->get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, gen]() {
+        reply->deleteLater();
+        if (gen != m_generation) {
+            return;
+        }
+        m_probeInFlight = false;
+        // Any HTTP answer means a node is listening there; only no answer at all is "not running".
+        const bool reachable = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid();
+        publishNode(reachable ? ExplorerNode::Answering : ExplorerNode::NotRunning);
+    });
+}
+
+// ---- The saved config ------------------------------------------------------------------------
+
+namespace {
+// Where the edited config is kept and the follower started from, so the view never deals with
+// paths.
+QString resolveConfigFilePath() {
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (dir.isEmpty()) {
+        dir = QDir::tempPath();
+    }
+    return QDir(dir).filePath(QStringLiteral("sequencer_config.json"));
+}
 } // namespace
 
 QString ExplorerService::configFilePath() {
@@ -968,9 +1092,7 @@ bool ExplorerService::writeConfigFile(const QString& json) {
         return false;
     }
     const QByteArray bytes = json.toUtf8();
-    const bool ok = file.write(bytes) == bytes.size();
-    file.close();
-    return ok;
+    return file.write(bytes) == bytes.size();
 }
 
 QString ExplorerService::readConfigFile() const {
@@ -978,438 +1100,23 @@ QString ExplorerService::readConfigFile() const {
     if (!file.exists() || !file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return {};
     }
-    const QString content = QString::fromUtf8(file.readAll());
-    file.close();
-    return content;
+    return QString::fromUtf8(file.readAll());
 }
 
-// The v0.4 sequencer reads its config with deny_unknown_fields and requires
-// retry_pending_blocks_timeout, so a config written for the old indexer, or by the
-// old Settings page (allow_chain_reset, consensus_info_polling_interval), fails to load
-// and start_sequencer returns null with nothing said. Bring the file to the shape this
-// LEZ version takes before every start. Also keep this follower off fixed ports: no
-// metrics exporter (default 0.0.0.0:9000) and gossip on a port the kernel picks, so
-// two Basecamps (or the standalone Explorer) can each run one.
+// Before every start: the saved config in this LEZ version's shape, with the channel of the
+// wallet's network, whatever the file said (explorer::normalizedSequencerConfig).
 bool ExplorerService::normalizeConfigFile() {
-    const QString text = readConfigFile();
-    QJsonParseError err{};
-    const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8(), &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject())
-        return false;
-    QJsonObject obj = doc.object();
-    const QJsonObject before = obj;
-
-    static const QStringList top = {
-        QStringLiteral("home"), QStringLiteral("max_num_tx_in_block"),
-        QStringLiteral("mempool_max_size"), QStringLiteral("block_create_timeout"),
-        QStringLiteral("retry_pending_blocks_timeout"), QStringLiteral("bedrock_config"),
-        QStringLiteral("genesis"), QStringLiteral("cross_zone"),
-        QStringLiteral("metrics_listen_address"), QStringLiteral("gossip") };
-    static const QStringList bedrock = {
-        QStringLiteral("channel_id"), QStringLiteral("node_url"), QStringLiteral("auth"),
-        QStringLiteral("priority_fee_percent"), QStringLiteral("stale_refund_slots") };
-
-    for (const QString& key : obj.keys())
-        if (!top.contains(key)) obj.remove(key);
-
-    QJsonObject bc = obj.value(QStringLiteral("bedrock_config")).toObject();
-    // The old indexer shape: addr and a top-level channel_id.
-    if (!bc.contains(QStringLiteral("node_url")) && bc.contains(QStringLiteral("addr")))
-        bc.insert(QStringLiteral("node_url"), bc.value(QStringLiteral("addr")));
-    if (!bc.contains(QStringLiteral("channel_id")) && before.contains(QStringLiteral("channel_id")))
-        bc.insert(QStringLiteral("channel_id"), before.value(QStringLiteral("channel_id")));
-    for (const QString& key : bc.keys())
-        if (!bedrock.contains(key)) bc.remove(key);
-    // Builds before the testnet default saved devnet's channel 01…01. On a testnet node that
-    // channel holds no LEZ blocks: the follower logs "NotABlock" for every inscription and never
-    // catches up. Move exactly that old default to testnet's LEZ channel 04…04.
-    if (bc.value(QStringLiteral("channel_id")).toString()
-        == QLatin1String("0101010101010101010101010101010101010101010101010101010101010101"))
-        bc.insert(QStringLiteral("channel_id"), QStringLiteral("0404040404040404040404040404040404040404040404040404040404040404"));
-    obj.insert(QStringLiteral("bedrock_config"), bc);
-
-    if (!obj.contains(QStringLiteral("retry_pending_blocks_timeout")))
-        obj.insert(QStringLiteral("retry_pending_blocks_timeout"), QStringLiteral("5s"));
-    if (!obj.contains(QStringLiteral("metrics_listen_address")))
-        obj.insert(QStringLiteral("metrics_listen_address"), QJsonValue::Null);
-    QJsonObject gossip = obj.value(QStringLiteral("gossip")).toObject();
-    if (!gossip.contains(QStringLiteral("listen_addr")))
-        gossip.insert(QStringLiteral("listen_addr"), QStringLiteral("/ip4/127.0.0.1/udp/0/quic-v1"));
-    if (!gossip.contains(QStringLiteral("bootstrap_peers")))
-        gossip.insert(QStringLiteral("bootstrap_peers"), QJsonArray());
-    obj.insert(QStringLiteral("gossip"), gossip);
-
-    // The home's channel signing key and funding key come from setup_sequencer
-    // (startSequencerFromFile). lez_core 0.8 runs the start on its own thread, so the
-    // backfill no longer holds the wallet's calls to the same module.
-
-    if (obj == before)
+    const QJsonDocument doc = QJsonDocument::fromJson(readConfigFile().toUtf8());
+    const QJsonObject before = doc.isObject() ? doc.object()
+                                              : QJsonDocument::fromJson(defaultConfig().toUtf8()).object();
+    const QJsonObject after = normalizedSequencerConfig(before, m_network.channelId);
+    if (doc.isObject() && after == before) {
         return true;
-    const QString out = QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Indented));
-    if (!writeConfigFile(out))
+    }
+    const QString out = QString::fromUtf8(QJsonDocument(after).toJson(QJsonDocument::Indented));
+    if (!writeConfigFile(out)) {
         return false;
+    }
     setConfigText(out);
     return true;
 }
-
-bool ExplorerService::startSequencerFromFile() {
-    // stops the sequencer if it's already running, then starts it with the config
-    // file path.
-    //
-    // this has the effect of "restarting" the sequencer with the new config.
-    normalizeConfigFile();
-    // The sequencer's own reasons (a config field, an unreachable node) are logged by
-    // its Rust side, which is silent until a logger is set.
-    if (!m_loggerInitialised) {
-        m_modules->lez_core.init_logger(QStringLiteral("info"));
-        m_loggerInitialised = true;
-    }
-    // lez_core 0.8 (as lez-explorer-ui #45): the sequencer runs out of lez_core's own home
-    // (an empty home means its sequencer_dir(), where reset_storage looks too). Set that home
-    // up once: it holds the channel signing key start_sequencer otherwise asks for.
-    if (!m_modules->lez_core.is_sequencer_set_up(QString())) {
-        const QJsonObject setupArgs{
-            {QStringLiteral("config"), configFilePath()},
-            {QStringLiteral("funding_public_key"), QString::fromLatin1(kUnusedFundingPublicKey)},
-        };
-        if (m_modules->lez_core.setup_sequencer(QString(), compactJson(setupArgs)).isEmpty()) {
-            m_lastStartError = QStringLiteral(
-                "Could not set up the sequencer's home. If the config is invalid, open Settings, press Reset to "
-                "default, then Save & Start."
-            );
-            return false;
-        }
-    }
-
-    // The config is passed every time, so Settings edits apply; any genesis in it is dropped,
-    // as a follower doesn't create the channel. No wait_for_channel: a missing channel fails
-    // fast, and pollTip starts again after a failed start.
-    m_modules->lez_core.stop_sequencer();
-    // The Explorer reads through lez_core, never through the follower's RPC server, so let
-    // the kernel pick its port: the default 127.0.0.1:3040 is where a local LEZ sequencer
-    // (the wallet's "Local" network) listens, and a second Basecamp's Explorer would clash.
-    const QJsonObject overrides{
-        {QStringLiteral("config"), configFilePath()},
-        {QStringLiteral("rpc_listen_address"), QStringLiteral("127.0.0.1:0")},
-    };
-    const qlonglong code = m_modules->lez_core.start_sequencer(QString(), compactJson(overrides));
-    if (code != 0) {
-        // Code 4 covers a bad config and an unreachable node alike, so only a refused config gets its own message.
-        m_lastStartError = code == 4 && !savedConfigAccepted()
-                         ? QStringLiteral("The saved config is invalid. Open Settings, press Reset to default, then Save & Start.")
-                         : startErrorMessage(code);
-        return false;
-    }
-    m_lastStartError.clear();
-    return true;
-}
-
-QString ExplorerService::nodeUrlFromConfig() const {
-    const QJsonDocument doc = QJsonDocument::fromJson(readConfigFile().toUtf8());
-    QString url = doc.object()
-                      .value(QStringLiteral("bedrock_config")).toObject()
-                      .value(QStringLiteral("node_url")).toString().trimmed();
-    while (url.endsWith(QLatin1Char('/')))
-        url.chop(1);
-    return url;
-}
-
-void ExplorerService::probeNode() {
-    if (m_probeInFlight)
-        return;
-    const QString url = nodeUrlFromConfig();
-    if (url.isEmpty())
-        return;
-    m_nodeUrl = url;
-    if (!m_net)
-        m_net = new QNetworkAccessManager(this);
-    QNetworkRequest req(QUrl(url + QStringLiteral("/cryptarchia/info")));
-    req.setTransferTimeout(2000);
-    m_probeInFlight = true;
-    QNetworkReply* reply = m_net->get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        m_probeInFlight = false;
-        // Any HTTP answer means a node is listening there; only no answer at all is "offline".
-        const bool reachable = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid();
-        reply->deleteLater();
-        if (reachable == m_nodeReachable && m_syncStatus.value(QStringLiteral("nodeUrl")).toString() == m_nodeUrl)
-            return;
-        m_nodeReachable = reachable;
-        QVariantMap status = m_syncStatus;
-        status.insert(QStringLiteral("nodeReachable"), reachable);
-        status.insert(QStringLiteral("nodeUrl"), m_nodeUrl);
-        setSyncStatus(status);
-    });
-}
-
-bool ExplorerService::savedConfigAccepted() {
-    // lez_core has no config check, so set up a throwaway home from the config, which parses it and starts nothing.
-    QTemporaryDir scratch;
-    if (!scratch.isValid()) {
-        return true;
-    }
-    const QJsonObject setupArgs{
-        {QStringLiteral("config"), configFilePath()},
-        {QStringLiteral("funding_public_key"), QString::fromLatin1(kUnusedFundingPublicKey)},
-    };
-    return !m_modules->lez_core.setup_sequencer(scratch.filePath(QStringLiteral("home")), compactJson(setupArgs)).isEmpty();
-}
-
-// ---- Reading from a network's indexer --------------------------------------------------
-//
-// The indexer answers the same reads lez_core does (getBlocks, getBlockById, ...), as
-// JSON-RPC over HTTP, but in the chain's own nested shape. These turn it into lez_core's
-// flattened shape, so the parsers above and every page stay as they are.
-
-namespace {
-
-QString bytesToHex(const QJsonValue& v) {
-    if (v.isString())
-        return v.toString();
-    QByteArray bytes;
-    for (const auto& b : v.toArray())
-        bytes.append(static_cast<char>(b.toInt()));
-    return QString::fromLatin1(bytes.toHex());
-}
-
-// {"Public": {...}} / {"PrivacyPreserving": {...}} -> lez_core's tx object.
-QJsonObject indexerTxToCore(const QJsonObject& wrapped) {
-    QJsonObject out;
-    if (wrapped.isEmpty())
-        return out;
-    const QString type = wrapped.keys().first();
-    const QJsonObject o = wrapped.value(type).toObject();
-    const QJsonObject msg = o.value(QStringLiteral("message")).toObject();
-    const QJsonObject ctx = msg.value(QStringLiteral("public_context")).toObject();
-    const QJsonObject witness = o.value(QStringLiteral("witness_set")).toObject();
-
-    out.insert(QStringLiteral("hash"), o.value(QStringLiteral("hash")));
-    out.insert(QStringLiteral("type"), type);
-
-    QJsonArray accounts;
-    for (const auto& a : ctx.value(QStringLiteral("actors")).toArray()) {
-        const QJsonObject actor = a.toObject();
-        QJsonObject ref;
-        ref.insert(QStringLiteral("account_id"), actor.value(QStringLiteral("account_id")));
-        ref.insert(QStringLiteral("program_account_id"), actor.value(QStringLiteral("program_account_id")));
-        accounts.append(ref);
-    }
-    out.insert(QStringLiteral("accounts"), accounts);
-    out.insert(QStringLiteral("signature_count"),
-               witness.value(QStringLiteral("signatures_and_public_keys")).toArray().size());
-
-    const QJsonValue fee = msg.value(QStringLiteral("fee"));
-    if (fee.isObject())
-        out.insert(QStringLiteral("fee"), fee);
-
-    if (type == QLatin1String("Public")) {
-        const QJsonObject root = msg.value(QStringLiteral("root")).toObject();
-        out.insert(QStringLiteral("program_account_id"),
-                   root.value(QStringLiteral("to")).toObject().value(QStringLiteral("program_account_id")));
-        out.insert(QStringLiteral("message"), bytesToHex(root.value(QStringLiteral("message"))));
-    } else {
-        // Best effort until a private transaction is seen on a network: the proof's size,
-        // and the private actions when the message lists them.
-        const QJsonValue proof = witness.value(QStringLiteral("proof"));
-        const int proofSize = proof.isArray() ? proof.toArray().size()
-                            : proof.isString() ? proof.toString().size() / 2 : 0;
-        out.insert(QStringLiteral("proof_size"), proofSize);
-        out.insert(QStringLiteral("private_actions_count"),
-                   msg.value(QStringLiteral("private_actions")).toArray().size());
-    }
-    return out;
-}
-
-QJsonObject indexerBlockToCore(const QJsonObject& b) {
-    QJsonObject out;
-    if (b.isEmpty())
-        return out;
-    const QJsonObject header = b.value(QStringLiteral("header")).toObject();
-    out.insert(QStringLiteral("block_id"), header.value(QStringLiteral("block_id")));
-    out.insert(QStringLiteral("hash"), header.value(QStringLiteral("hash")));
-    out.insert(QStringLiteral("prev_block_hash"), header.value(QStringLiteral("prev_block_hash")));
-    out.insert(QStringLiteral("timestamp"), header.value(QStringLiteral("timestamp")));
-    if (b.contains(QStringLiteral("bedrock_status")))
-        out.insert(QStringLiteral("bedrock_status"), b.value(QStringLiteral("bedrock_status")));
-    QJsonArray txs;
-    for (const auto& t : b.value(QStringLiteral("body")).toObject().value(QStringLiteral("transactions")).toArray())
-        txs.append(indexerTxToCore(t.toObject()));
-    out.insert(QStringLiteral("transactions"), txs);
-    return out;
-}
-
-QString toJson(const QJsonObject& o) {
-    return o.isEmpty() ? QString() : QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
-}
-QString toJson(const QJsonArray& a) {
-    return QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact));
-}
-
-} // namespace
-
-void ExplorerService::setIndexerUrl(const QString& url) {
-    const QString trimmed = url.trimmed();
-    if (trimmed == m_indexerUrl)
-        return;
-    const bool wasIndexer = !m_indexerUrl.isEmpty();
-    m_indexerUrl = trimmed;
-    m_pollInFlight = false; // an answer for the old source is ignored when it arrives
-    if (!m_indexerUrl.isEmpty()) {
-        // No local sequencer to wait for: stop the auto-start retries and read now.
-        m_autoStartRetriesLeft = 0;
-        m_lastStartError.clear();
-        // start() may already have started the read-only follower (it runs before the
-        // wallet says which network it is on). Nothing reads it while an indexer is set:
-        // the wallet talks to the network's sequencer over HTTP, and the deposit channel
-        // ships with the app. So stop it rather than let it sync for nobody.
-        if (!wasIndexer)
-            m_modules->lez_core.stop_sequencer();
-        resetPollBaseline();
-        refreshBlocks();
-    } else if (wasIndexer) {
-        // Back to no indexer: the follower is the only source again, so start it.
-        resetPollBaseline();
-        m_autoStartRetriesLeft = kAutoStartRetries;
-        startSequencerFromFile();
-    }
-    pollTip();
-    emit stateChanged();
-}
-
-QNetworkReply* ExplorerService::postIndexer(const QString& method, const QJsonArray& params) {
-    if (!m_net)
-        m_net = new QNetworkAccessManager(this);
-    QNetworkRequest req{QUrl(m_indexerUrl)};
-    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    req.setTransferTimeout(8000);
-    QJsonObject body;
-    body.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
-    body.insert(QStringLiteral("id"), 1);
-    body.insert(QStringLiteral("method"), method);
-    body.insert(QStringLiteral("params"), params);
-    return m_net->post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
-}
-
-namespace {
-QJsonValue indexerResult(QNetworkReply* reply, bool* ok) {
-    *ok = false;
-    if (reply->error() != QNetworkReply::NoError)
-        return {};
-    const QJsonObject resp = QJsonDocument::fromJson(reply->readAll()).object();
-    if (resp.contains(QStringLiteral("error")))
-        return {};
-    *ok = true;
-    return resp.value(QStringLiteral("result"));
-}
-} // namespace
-
-void ExplorerService::indexerCallAsync(const QString& method, const QJsonArray& params,
-                                       std::function<void(bool, QJsonValue)> done) {
-    if (m_indexerUrl.isEmpty()) {
-        done(false, {});
-        return;
-    }
-    QNetworkReply* reply = postIndexer(method, params);
-    connect(reply, &QNetworkReply::finished, this, [reply, done = std::move(done)]() {
-        reply->deleteLater();
-        bool ok = false;
-        const QJsonValue v = indexerResult(reply, &ok);
-        done(ok, v);
-    });
-}
-
-QJsonValue ExplorerService::indexerCall(const QString& method, const QJsonArray& params, bool* ok) {
-    if (ok) *ok = false;
-    if (m_indexerUrl.isEmpty())
-        return {};
-    QNetworkReply* reply = postIndexer(method, params);
-    // Synchronous for the page reads, which return their answer to QML directly; bounded by
-    // the timeout. The tip poll uses indexerCallAsync and holds m_pollInFlight, so a poll
-    // never starts inside this wait (and never stacks on an indexer that doesn't answer).
-    QEventLoop loop;
-    connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    loop.exec();
-    reply->deleteLater();
-    bool good = false;
-    const QJsonValue v = indexerResult(reply, &good);
-    if (ok) *ok = good;
-    return v;
-}
-
-QString ExplorerService::srcGetBlocks(const QString& before, int limit) {
-    if (m_indexerUrl.isEmpty())
-        return m_modules->lez_core.getBlocks(before, QString::number(limit));
-    QJsonArray params;
-    params.append(before.isEmpty() ? QJsonValue() : QJsonValue(before.toLongLong()));
-    params.append(limit);
-    bool ok = false;
-    const QJsonArray blocks = indexerCall(QStringLiteral("getBlocks"), params, &ok).toArray();
-    if (!ok)
-        return {};
-    QJsonArray out;
-    for (const auto& b : blocks)
-        out.append(indexerBlockToCore(b.toObject()));
-    return toJson(out);
-}
-
-QString ExplorerService::srcGetBlockById(const QString& id) {
-    if (m_indexerUrl.isEmpty())
-        return m_modules->lez_core.getBlockById(id);
-    bool ok = false;
-    return toJson(indexerBlockToCore(
-        indexerCall(QStringLiteral("getBlockById"), QJsonArray{id.toLongLong()}, &ok).toObject()));
-}
-
-QString ExplorerService::srcGetBlockByHash(const QString& hash) {
-    if (m_indexerUrl.isEmpty())
-        return m_modules->lez_core.getBlockByHash(hash);
-    bool ok = false;
-    return toJson(indexerBlockToCore(
-        indexerCall(QStringLiteral("getBlockByHash"), QJsonArray{hash}, &ok).toObject()));
-}
-
-QString ExplorerService::srcGetTransaction(const QString& hash) {
-    if (m_indexerUrl.isEmpty())
-        return m_modules->lez_core.getTransaction(hash);
-    bool ok = false;
-    return toJson(indexerTxToCore(
-        indexerCall(QStringLiteral("getTransaction"), QJsonArray{hash}, &ok).toObject()));
-}
-
-QString ExplorerService::srcGetAccount(const QString& accountId) {
-    if (m_indexerUrl.isEmpty())
-        return m_modules->lez_core.getAccount(accountId);
-    bool ok = false;
-    const QJsonValue v = indexerCall(QStringLiteral("getAccountSummary"), QJsonArray{accountId}, &ok);
-    if (!ok || !v.isObject())
-        return {};
-    const QJsonObject s = v.toObject();
-    QJsonObject out;
-    out.insert(QStringLiteral("balance"), s.value(QStringLiteral("balance")));
-    out.insert(QStringLiteral("nonce"), s.value(QStringLiteral("nonce")));
-    QJsonArray states;
-    for (const auto& st : s.value(QStringLiteral("actor_states")).toArray()) {
-        const QJsonObject o = st.toObject();
-        QJsonObject m;
-        m.insert(QStringLiteral("program_account_id"), o.value(QStringLiteral("program_account_id")));
-        m.insert(QStringLiteral("data_size"), o.value(QStringLiteral("len")));
-        states.append(m);
-    }
-    out.insert(QStringLiteral("actor_states"), states);
-    return toJson(out);
-}
-
-QString ExplorerService::srcGetTransactionsByAccount(const QString& accountId, int offset, int limit) {
-    if (m_indexerUrl.isEmpty())
-        return m_modules->lez_core.getTransactionsByAccount(accountId, QString::number(offset), QString::number(limit));
-    bool ok = false;
-    const QJsonArray txs = indexerCall(QStringLiteral("getTransactionsByAccount"),
-                                       QJsonArray{accountId, offset, limit}, &ok).toArray();
-    if (!ok)
-        return {};
-    QJsonArray out;
-    for (const auto& t : txs)
-        out.append(indexerTxToCore(t.toObject()));
-    return toJson(out);
-}
-

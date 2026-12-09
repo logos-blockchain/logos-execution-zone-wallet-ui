@@ -19,10 +19,13 @@ Rectangle {
     // Recent blocks, newest first, and the chain's height, as the Explorer last read them.
     property var recentBlocks: []
     property var chainHeight: 0
-    // "Connecting" / "Connected" / "Error": search waits for "Connected".
+    // "Connected" once the chain can be read: search waits for it.
     property string connectionStatus: ""
-    // { state, error, nodeReachable, replayedSlot, targetSlot, ... } (explorerSyncStatus).
-    property var syncStatus: ({})
+    // The Explorer's status in words (ExplorerStatus.describe): { chip, title, line, tone,
+    // nodeOffline, readable, homeState, homeError }.
+    property var status: ({})
+    // The network the Explorer reads and from where, e.g. "Devnet · the network's indexer".
+    property string sourceLine: ""
     // The shown page's data, as the top view answered pageDataWanted:
     // { key, loaded, value, txs, txsLoaded }. Ignored unless `key` is the shown page's.
     property var pageData: ({})
@@ -32,8 +35,8 @@ Rectangle {
     // is asked again for a page already shown (a transaction waiting for a block), so the
     // page keeps what it shows meanwhile.
     signal pageDataWanted(var page, bool quietly)
-    // Search for `query`; answer with searchAnswered(). `inPlace`: the results page reloads.
-    signal searchRequested(string query, bool inPlace)
+    // Search for `query`; answer with searchAnswered() and the same ticket.
+    signal searchRequested(int ticket, string query)
     signal loadMoreRequested()
     signal openBlockchainAppRequested()
 
@@ -43,18 +46,24 @@ Rectangle {
     function navigateAccount(id) { d.navigateTo({ type: "account", param: id }) }
     function goHome() { d.navigateTo({ type: "home" }) }
 
-    // The answer to searchRequested. One hit opens it; several, or none, show the results.
-    function searchAnswered(query, results, inPlace) {
+    // The answer to searchRequested. Only the latest search counts, and only while the page it
+    // was sent from is still shown: an answer to an earlier query, or one that arrives after Home,
+    // Back or another page was opened, is dropped. One hit opens it; several, or none, show the
+    // results (or reload the results page in place).
+    function searchAnswered(ticket, query, results) {
+        const pending = d.pendingSearch
+        if (!pending || pending.ticket !== ticket || pending.query !== query)
+            return
+        d.pendingSearch = null
+        if (d.histIndex !== pending.histIndex || d.current.key !== pending.fromKey)
+            return
         const r = {
             blocks: results && results.blocks ? results.blocks : [],
             transactions: results && results.transactions ? results.transactions : [],
             accounts: results && results.accounts ? results.accounts : []
         }
         const total = r.blocks.length + r.transactions.length + r.accounts.length
-        if (inPlace) {
-            // Only while those results are still the page shown.
-            if (d.current.type !== "search" || d.current.query !== query)
-                return
+        if (pending.inPlace) {
             const h = d.history.slice()
             h[d.histIndex] = { key: "search:" + query, type: "search", param: r, query: query }
             d.history = h
@@ -86,23 +95,20 @@ Rectangle {
         readonly property var answer: root.pageData && root.pageData.key === d.shown.key
                                     ? root.pageData : ({})
 
-        readonly property string syncError: root.syncStatus && root.syncStatus.error ? root.syncStatus.error : ""
-        readonly property string syncState: root.syncStatus && root.syncStatus.state ? root.syncStatus.state : ""
-        readonly property bool errorLooksUnreachable: {
-            const e = d.syncError.toLowerCase()
-            if (e === "")
-                return false
-            return e.indexOf("error sending request") >= 0
-                || e.indexOf("connection refused") >= 0
-                || e.indexOf("cannot reach") >= 0
-                || e.indexOf("tcp connect error") >= 0
-                || e.indexOf("operation timed out") >= 0
+        // The home page's empty list still words itself from these.
+        readonly property string syncState: root.status.homeState || ""
+        readonly property string syncError: root.status.homeError || ""
+        readonly property bool nodeUnreachable: root.status.nodeOffline === true
+
+        // The search waited for: { ticket, query, inPlace, histIndex, fromKey }, or null.
+        property var pendingSearch: null
+        property int searchTickets: 0
+        function sendSearch(query, inPlace) {
+            const ticket = ++d.searchTickets
+            d.pendingSearch = { ticket: ticket, query: query, inPlace: inPlace,
+                                histIndex: d.histIndex, fromKey: d.current.key }
+            root.searchRequested(ticket, query)
         }
-        // The backend asks the node itself (lez_core only logs a missing node); an error that
-        // reads like a transport failure counts too.
-        readonly property bool nodeUnreachable:
-            !!(root.syncStatus && root.syncStatus.nodeReachable === false)
-            || (d.errorLooksUnreachable && d.syncState !== "Syncing" && d.syncState !== "CaughtUp")
 
         function keyOf(page) {
             if (page.type === "home")
@@ -133,14 +139,14 @@ Rectangle {
             if (d.histIndex < 0)
                 return
             if (d.current.type === "search")
-                root.searchRequested(d.current.query, true)
+                d.sendSearch(d.current.query, true)
             else
                 d.render()
         }
 
         function search(query) {
             if (query && query.trim().length > 0)
-                root.searchRequested(query.trim(), false)
+                d.sendSearch(query.trim(), false)
         }
 
         function goBack() {
@@ -160,6 +166,8 @@ Rectangle {
         function render() {
             if (d.histIndex < 0)
                 return
+            // Another page is shown: a search still out is no longer wanted.
+            d.pendingSearch = null
             const type = d.current.type
             pageLoader.active = false
             d.shown = d.current
@@ -280,13 +288,18 @@ Rectangle {
             }
         }
 
-        ExSequencerStatusBar {
-            syncState: d.syncState
-            syncError: d.syncError
-            chainHeight: root.chainHeight
-            replayedSlot: root.syncStatus && root.syncStatus.replayedSlot ? root.syncStatus.replayedSlot : 0
-            targetSlot: root.syncStatus && root.syncStatus.targetSlot ? root.syncStatus.targetSlot : 0
-            nodeUnreachable: d.nodeUnreachable
+        // Which network the Explorer reads, and from where.
+        LogosText {
+            objectName: "lezExplorerSource"
+            Layout.fillWidth: true
+            text: root.sourceLine
+            color: Theme.palette.textSecondary
+            font.pixelSize: Theme.typography.secondaryText
+            elide: Text.ElideRight
+        }
+
+        StatusBar {
+            status: root.status
             onOpenBlockchainAppRequested: root.openBlockchainAppRequested()
         }
 

@@ -4,80 +4,134 @@
 #include <QJsonObject>
 #include <QString>
 
-// Parsed view of the core module's `getStatus` JSON (lez_core 0.8, as in
-// lez-explorer-ui #45), mapped onto the states the banner shows: "Starting" until
-// the sequencer is up, "Syncing" while the executor replays the channel's history,
-// "CaughtUp" once it is online, and the UI-only "Stopped" when no sequencer runs
-// (with `startErrorCode` if its start failed).
+#include "explorer_data.h"
+
+// Where the Explorer reads the chain from, and how that is going, as codes: the view words them
+// (one mapping, ExplorerStatus.js). The values travel to QML as ints and are documented in
+// LEZWalletBackend.rep; keep the two in step.
+namespace ExplorerSource {
+enum : int {
+    // The wallet's network isn't known yet: nothing is read.
+    Waiting = 0,
+    // The in-app follower, through the Blockchain node on this computer.
+    Node = 1,
+    // The network's indexer, over HTTP.
+    Indexer = 2,
+    // This network has neither an indexer nor a channel to follow (Local or Custom without one).
+    Unavailable = 3,
+};
+}
+
+namespace ExplorerState {
+enum : int {
+    Waiting = 0,      // no source yet (see ExplorerSource::Waiting)
+    Unavailable = 1,  // no source for this network
+    Starting = 2,     // the follower is starting, or lez_core is still coming up
+    Syncing = 3,      // catching up (replayedSlot / targetSlot when known)
+    UpToDate = 4,
+    Stalled = 5,      // the indexer stopped making progress
+    Stopped = 6,      // no follower runs, and nothing failed
+    StartFailed = 7,  // the follower didn't start: startError says why
+    Error = 8,        // a status this app can't read, or a state it doesn't know
+    Unreachable = 9,  // the indexer didn't answer
+};
+}
+
+// Why a start failed (startError): lez_core's FfiOperationError (> 0) or one of these.
+namespace ExplorerStartError {
+enum : int {
+    None = 0,
+    HomeSetupFailed = -1,  // setup_sequencer refused the config (or the home can't be written)
+    ConfigRefused = -2,    // the saved config doesn't parse as this LEZ version's
+    NotReady = -3,         // lez_core didn't answer yet (still starting): tried again
+};
+}
+
+// The Blockchain node behind the follower (node mode only).
+namespace ExplorerNode {
+enum : int {
+    Unchecked = 0,
+    Answering = 1,
+    NotRunning = 2,       // nothing answers, or the Blockchain app says its node is off
+    AppNotOpen = 3,       // the Blockchain app's module isn't loaded
+    OtherNetwork = 4,     // the node's chain id isn't this network's
+};
+}
+
 struct SyncStatus {
-    QString state;
-    // Chain height; 0 until the executor reports one.
+    int state = ExplorerState::Stopped;
+    // Chain height; 0 until reported.
     quint64 blockId = 0;
     // Bootstrap progress in Bedrock slots; 0 when not reported.
     quint64 replayedSlot = 0;
     quint64 targetSlot = 0;
-    // FfiOperationError of a failed start; 0 otherwise.
-    qlonglong startErrorCode = 0;
-    QString error;
+    // lez_core's FfiOperationError of a failed start; 0 otherwise.
+    int startError = ExplorerStartError::None;
 };
 
+// lez_core 0.8's getStatus, from bffb708's executorStatusToJson and getStatus:
+//   ""                                    no sequencer runs (never started, or stopped)
+//   {"state":"Starting"}                  a start is in flight
+//   {"state":"StartFailed","error_code":n} the last start failed
+//   {"state":"Bootstrapping"|"Online", "height", "target_slot", "replayed_up_to_slot"} (decimal
+//   strings or null)
+// Anything else is an Error, never Syncing: a state this app doesn't know says nothing about
+// progress.
 inline SyncStatus parseSyncStatus(const QString& json) {
-    // Empty JSON means the sequencer isn't running (not configured / not started).
     SyncStatus status;
-    status.state = QStringLiteral("Stopped");
-
-    if (json.isEmpty()) {
-        return status;
+    if (json.trimmed().isEmpty()) {
+        return status; // Stopped
     }
-
     QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8(), &parseError);
+    const QJsonDocument doc = explorer::parseExact(json.toUtf8(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-        status.state = QStringLiteral("Error");
-        status.error = QStringLiteral("Invalid sequencer status: %1").arg(json);
+        status.state = ExplorerState::Error;
         return status;
     }
-
-    // 64-bit values arrive as decimal strings, or null when not reported.
     const QJsonObject obj = doc.object();
-    const auto u64 = [&obj](const char* key) { return obj.value(QLatin1String(key)).toString().toULongLong(); };
     const QString state = obj.value(QStringLiteral("state")).toString();
     if (state == QLatin1String("StartFailed")) {
-        status.startErrorCode = static_cast<qlonglong>(obj.value(QStringLiteral("error_code")).toDouble());
+        status.state = ExplorerState::StartFailed;
+        status.startError = obj.value(QStringLiteral("error_code")).toInt();
         return status;
     }
     if (state == QLatin1String("Starting")) {
-        status.state = state;
+        status.state = ExplorerState::Starting;
         return status;
     }
-    status.state = state == QLatin1String("Online") ? QStringLiteral("CaughtUp") : QStringLiteral("Syncing");
-    status.blockId = u64("height");
-    status.replayedSlot = u64("replayed_up_to_slot");
-    status.targetSlot = u64("target_slot");
+    if (state == QLatin1String("Bootstrapping")) {
+        status.state = ExplorerState::Syncing;
+    } else if (state == QLatin1String("Online")) {
+        status.state = ExplorerState::UpToDate;
+    } else {
+        status.state = ExplorerState::Error;
+        return status;
+    }
+    status.blockId = explorer::jsonU64(obj.value(QStringLiteral("height")));
+    status.replayedSlot = explorer::jsonU64(obj.value(QStringLiteral("replayed_up_to_slot")));
+    status.targetSlot = explorer::jsonU64(obj.value(QStringLiteral("target_slot")));
     return status;
 }
 
-// The indexer path (a network's indexer instead of the in-app sequencer): its tip
-// is a bare block id; pollTip then overrides the state with the indexer's getStatus.
-inline SyncStatus parseSyncStatusFromLatestBlockId(const QString& latest_block_id) {
-    // Empty means nothing answered.
+// The indexer's getStatus: {"state": "CaughtUp"|"Syncing"|"Stalled"|..., "indexed_block_id",
+// "last_error", "stall_reason"}; `answered` false when it didn't answer. Its error texts are its
+// own English and stay in the log; the view words the state.
+inline SyncStatus parseIndexerStatus(bool answered, const QJsonObject& obj) {
     SyncStatus status;
-    status.state = QStringLiteral("Stopped");
-
-    const QString trimmed = latest_block_id.trimmed();
-    if (trimmed.isEmpty()) {
+    if (!answered) {
+        status.state = ExplorerState::Unreachable;
         return status;
     }
-
-    bool ok = false;
-    const quint64 blockId = trimmed.toULongLong(&ok);
-    if (!ok) {
-        status.state = QStringLiteral("Error");
-        status.error = QStringLiteral("Invalid latest block id: %1").arg(trimmed);
-        return status;
+    const QString state = obj.value(QStringLiteral("state")).toString();
+    if (state == QLatin1String("CaughtUp")) {
+        status.state = ExplorerState::UpToDate;
+    } else if (state == QLatin1String("Syncing") || state == QLatin1String("Bootstrapping")) {
+        status.state = ExplorerState::Syncing;
+    } else if (state == QLatin1String("Stalled")) {
+        status.state = ExplorerState::Stalled;
+    } else {
+        status.state = ExplorerState::Error;
     }
-
-    status.state = QStringLiteral("Syncing");
-    status.blockId = blockId;
+    status.blockId = explorer::jsonU64(obj.value(QStringLiteral("indexed_block_id")));
     return status;
 }

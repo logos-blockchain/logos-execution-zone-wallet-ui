@@ -58,17 +58,12 @@ public slots:
     bool checkLabelAvailable(QString label) override;
     QString addLabel(QString label, QString accountIdHex, bool isPublic) override;
 
-    // Explorer tab: forwarded to m_explorer.
-    bool explorerApplyConfigJson(QString json) override;
-    bool explorerResetSequencerCache() override;
-    void explorerRefreshBlocks() override;
+    // Explorer tab: forwarded to m_explorer, answered by its signals.
+    void explorerApplyConfigJson(QString json) override;
+    void explorerResetSequencerCache() override;
     void explorerLoadMoreBlocks() override;
-    QVariantMap explorerGetBlockById(QString id) override;
-    QVariantMap explorerGetBlockByHash(QString hash) override;
-    QVariantMap explorerGetTransaction(QString hash) override;
-    QVariantMap explorerGetAccount(QString accountId) override;
-    QVariantList explorerGetTransactionsByAccount(QString accountId, int offset, int limit) override;
-    QVariantMap explorerSearch(QString query) override;
+    void explorerLoadPage(QString key, QString type, QString param) override;
+    void explorerSearch(int ticket, QString query) override;
 
 private slots:
     void syncNextChunk();
@@ -97,6 +92,7 @@ private:
     void refreshSequencerAddr();
     // The channel the person set for a sequencer that isn't a preset, "" if none.
     QString savedDepositChannel(const QString& sequencerAddr) const;
+    ExplorerService::Network explorerNetworkFor(const QString& sequencerAddr) const;
     void saveDepositChannel(const QString& sequencerAddr, const QString& channelIdHex);
     void saveWallet();
     void finishOpeningWallet();
