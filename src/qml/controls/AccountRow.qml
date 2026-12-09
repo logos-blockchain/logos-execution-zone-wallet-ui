@@ -80,6 +80,7 @@ Rectangle {
                 LogosIconButton {
                     id: editNameButton
                     objectName: "lezEditNameButton"
+                    Accessible.name: qsTr("Name this account")
                     visible: !root.name
                     flat: true; size: Theme.size.controlXSmall; iconSize: Theme.size.iconSmall
                     iconSource: Qt.resolvedUrl("../icons/edit.svg")

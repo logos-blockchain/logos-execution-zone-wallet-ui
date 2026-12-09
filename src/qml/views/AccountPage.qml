@@ -202,6 +202,7 @@ Item {
                         }
                         LogosCopyButton {
                             id: copyAddressButton
+                            Accessible.name: qsTr("Copy address")
                             objectName: "lezAccountPageCopyAddress"
                             value: root.address
                             LogosToolTip { text: qsTr("Copy address"); visible: copyAddressButton.hovered; delay: 400 }
@@ -233,6 +234,7 @@ Item {
                             }
                             LogosCopyButton {
                                 id: copyInitialKeyButton
+                                Accessible.name: qsTr("Copy initial key")
                                 objectName: "lezAccountPageCopyInitialKey"
                                 visible: d.initialKey.length > 0
                                 value: d.initialKey
@@ -297,6 +299,7 @@ Item {
                         }
                         LogosCopyButton {
                             id: copyKeysButton
+                            Accessible.name: qsTr("Copy keys")
                             objectName: "lezAccountPageCopyKeys"
                             value: root.keysJson
                             LogosToolTip { text: qsTr("Copy keys"); visible: copyKeysButton.hovered; delay: 400 }
