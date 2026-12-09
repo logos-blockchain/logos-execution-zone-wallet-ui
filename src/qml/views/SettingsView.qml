@@ -7,8 +7,6 @@ import Logos.Theme
 import Logos.Controls
 import Logos.Layouts
 
-import "../explorer"
-
 // Settings, as form fields like Send and Bridge: the wallet's network and file (set when it
 // was created, shown so they can be checked), how to use another wallet or network, and the
 // Explorer's settings.
@@ -172,7 +170,7 @@ ColumnLayout {
             Loader {
                 Layout.fillWidth: true
                 active: root.explorerDefaultConfig.length > 0
-                sourceComponent: ExSettingsForm {
+                sourceComponent: ExplorerSettingsForm {
                     configText: root.explorerConfigText
                     defaultConfig: root.explorerDefaultConfig
                     reply: root.explorerSettingsReply
