@@ -30,9 +30,9 @@ Item {
         running: root.transferPending
         onTriggered: d.pendingSeconds += 1
     }
-    // Runs a dry run: (slot, args, feeParamsJson, onResult({ok, report, error})). Set by the
-    // app; without it the form shows no estimate and Send works as before.
-    property var estimateFee: null
+    // The app answers feeEstimateRequested with feeEstimated(); without that the form shows no
+    // estimate and Send works as before.
+    property bool estimatesFees: false
     // The last send's outcome (AppView's transfer result): a sent transfer clears the amount.
     property bool lastSendSucceeded: false
     // The fee choice as fee params for the send, "" for the wallet's defaults (Market).
@@ -47,6 +47,18 @@ Item {
     signal transferShieldedRequested(string fromAccountId, string toKeysJsonOrAddress, string amount)
     signal transferShieldedOwnedRequested(string fromAccountId, string toAccountId, string amount)
     signal transferDeshieldedRequested(string fromAccountId, string toAccountId, string amount)
+    // A dry run of a send, for its fee: answer with feeEstimated(ticket, result), result being
+    // { ok, report, error, code, detail }.
+    signal feeEstimateRequested(int ticket, string slotName, var slotArgs, string feeParamsJson)
+
+    // The answer to feeEstimateRequested(ticket, …). Every request gets one; the form drops the
+    // ones it no longer needs.
+    function feeEstimated(ticket, result) {
+        var done = d.pendingEstimates[ticket]
+        if (!done) return
+        delete d.pendingEstimates[ticket]
+        done(result || { ok: false, error: "" })
+    }
 
     // From an account's page: its kind's transfer type (Public, or Private for a private
     // account) with the account as "from". The person can still change both.
@@ -63,6 +75,14 @@ Item {
 
     QtObject {
         id: d
+        // Estimates asked for and not answered yet: ticket → what to do with the answer.
+        property int lastTicket: 0
+        property var pendingEstimates: ({})
+        function requestEstimate(slotName, slotArgs, feeParamsJson, onResult) {
+            var ticket = ++d.lastTicket
+            d.pendingEstimates[ticket] = onResult
+            root.feeEstimateRequested(ticket, slotName, slotArgs, feeParamsJson)
+        }
         // Seconds since the send in flight was pressed, for the button's clock.
         property int pendingSeconds: 0
         function clock(sec) {
@@ -171,7 +191,7 @@ Item {
                                         || recipientNotAdmitted
         // Ready to send: the form is filled in and the estimate is clean.
         // The fee is calculated (or there's no estimator to calculate it).
-        readonly property bool feeReady: !estimating && (estimate !== null || !root.estimateFee)
+        readonly property bool feeReady: !estimating && (estimate !== null || !root.estimatesFees)
         readonly property bool valid: sendEnabled && feeReady && !blocked
 
         function tierParams() {
@@ -268,7 +288,7 @@ Item {
         d.estimateError = ""
         d.estimateCode = 0
         d.estimateDetail = ""
-        d.estimating = d.currentRequest() !== null && !!root.estimateFee
+        d.estimating = d.currentRequest() !== null && root.estimatesFees
         estimateTimer.restart()
     }
     Timer { id: estimateTimer; interval: 700; onTriggered: root.runEstimate() }
@@ -293,7 +313,7 @@ Item {
     // stay up and Send stays usable until the new ones arrive.
     function runEstimate(quiet) {
         var req = d.currentRequest()
-        if (!req || !root.estimateFee || root.transferPending) {
+        if (!req || !root.estimatesFees || root.transferPending) {
             d.estimating = false
             d.refreshing = false
             return
@@ -314,14 +334,14 @@ Item {
         }
         if (d.tier === "fast" && d.tipsCounted) {
             // Fast tips about the Market fee: price Market first.
-            root.estimateFee(req.slot, req.args, "", function (m) {
+            d.requestEstimate(req.slot, req.args, "", function (m) {
                 if (m.ok && m.report && m.report.dry_run)
                     d.marketFee = String(m.report.dry_run.fee_at_head || "")
                 key = JSON.stringify([req.slot, req.args, d.feeParamsJson()])   // now with the tip
-                root.estimateFee(req.slot, req.args, d.feeParamsJson(), finish)
+                d.requestEstimate(req.slot, req.args, d.feeParamsJson(), finish)
             })
         } else {
-            root.estimateFee(req.slot, req.args, d.feeParamsJson(), finish)
+            d.requestEstimate(req.slot, req.args, d.feeParamsJson(), finish)
         }
     }
 
@@ -331,7 +351,7 @@ Item {
         id: feeRefreshTimer
         interval: 15000
         repeat: true
-        running: !!root.estimateFee && (d.estimate !== null || d.estimateFailed)
+        running: root.estimatesFees && (d.estimate !== null || d.estimateFailed)
                  && !d.estimating && !d.refreshing && !root.transferPending && root.visible
         onTriggered: root.runEstimate(true)
     }
@@ -365,7 +385,7 @@ Item {
             return
         }
         d.estimating = true
-        root.estimateFee(req.slot, req.args, d.feeParamsJson(), function (res) {
+        d.requestEstimate(req.slot, req.args, d.feeParamsJson(), function (res) {
             d.estimating = false
             var f = res.ok && res.report ? res.report.fee : null
             if (!f) { d.estimateError = res.error || ""; return }
@@ -566,7 +586,7 @@ Item {
 
                 LogosButton {
                     objectName: "lezSendMax"
-                    visible: !!root.estimateFee
+                    visible: root.estimatesFees
                     // Waits out a background refresh too: Max and the refresh share the
                     // estimator's generation counter, so Max mid-refresh would drop the
                     // refresh's answer and leave `refreshing` stuck.
@@ -585,7 +605,7 @@ Item {
             // Locked to the send in flight while it runs.
             enabled: !root.transferPending
             label: qsTr("Network fee")
-            visible: !!root.estimateFee
+            visible: root.estimatesFees
             // Ours first, in plain words; the sequencer's own reason only when we have none.
             error: d.overBalance ? qsTr("More than this account holds (%1).").arg(Units.format(d.balanceLepta))
                  : d.estimating ? ""

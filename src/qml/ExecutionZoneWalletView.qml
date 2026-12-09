@@ -180,20 +180,18 @@ Rectangle {
     color: Theme.palette.background
 
     // Dry runs for the Send form's inline fee: the same backend slot a send would use, with
-    // dryRun set. A newer estimate drops an older one's late answer.
+    // dryRun set. Every request is answered; the form drops answers it no longer needs, so an
+    // estimate and a Max running at once can't swallow each other's answer.
     QtObject {
         id: estimator
-        property int generation: 0
 
         function run(slotName, slotArgs, feeParamsJson, onResult) {
             if (!backend || typeof backend[slotName] !== "function") {
                 onResult({ ok: false, error: "", report: null })
                 return
             }
-            var gen = ++generation
             logos.watch(backend[slotName](slotArgs[0], slotArgs[1], slotArgs[2], feeParamsJson, true),
                 function(raw) {
-                    if (gen !== generation) return
                     var obj = null
                     try { obj = JSON.parse(raw) } catch (e) {}
                     if (obj && obj.success && obj.is_dry_run) {
@@ -207,7 +205,6 @@ Rectangle {
                     }
                 },
                 function(error) {
-                    if (gen !== generation) return
                     onResult({ ok: false, report: null, error: qsTr("Error: %1").arg(error) })
                 })
         }
@@ -867,9 +864,10 @@ Rectangle {
             id: mainView
             AppView {
                 id: dashboardView
-                estimateFee: function (slotName, slotArgs, feeParamsJson, onResult) {
-                    estimator.run(slotName, slotArgs, feeParamsJson, onResult)
-                }
+                estimatesFees: true
+                onFeeEstimateRequested: (ticket, slotName, slotArgs, feeParamsJson) =>
+                    estimator.run(slotName, slotArgs, feeParamsJson,
+                                  function (result) { dashboardView.feeEstimated(ticket, result) })
                 page: root.currentTab
                 networkName: root.networkNameOf(backend ? backend.sequencerAddr : "")
                 storagePath: backend ? backend.storagePath : ""

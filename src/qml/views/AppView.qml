@@ -31,8 +31,8 @@ Item {
     property bool transferProving: false
     // The Send tab's fee choice (Low / Market / Fast) as fee params, "" for the defaults.
     readonly property string feeParams: sendPanel.feeParams
-    // Runs a dry run for the inline fee: (slot, args, feeParamsJson, onResult({ok, report, error})).
-    property var estimateFee: null
+    // The app answers feeEstimateRequested with feeEstimated() (the Send form's inline fee).
+    property bool estimatesFees: false
     property int lastSyncedBlock: 0
     property int currentBlockHeight: 0
     property string sequencerAddr: ""
@@ -67,6 +67,10 @@ Item {
     signal bridgeInRequested(string accountIdHex)
     // A tab the page wants shown, e.g. Send from an account's page.
     signal tabRequested(string key)
+    // A dry run of a send, for the Send form's fee: answer with feeEstimated(ticket, result).
+    signal feeEstimateRequested(int ticket, string slotName, var slotArgs, string feeParamsJson)
+
+    function feeEstimated(ticket, result) { sendPanel.feeEstimated(ticket, result) }
 
     // The account whose page is open on the Accounts tab; "" shows the list. Leaving the tab
     // closes it, as a detail screen closes when another tab is chosen in the other wallets.
@@ -143,7 +147,9 @@ Item {
                     privateAccountModel: root.privateAccountModel
                     transferPending: root.transferPending
                     transferProving: root.transferProving
-                    estimateFee: root.estimateFee
+                    estimatesFees: root.estimatesFees
+                    onFeeEstimateRequested: (ticket, slotName, slotArgs, feeParamsJson) =>
+                        root.feeEstimateRequested(ticket, slotName, slotArgs, feeParamsJson)
                     lastSendSucceeded: root.resultOrigin.indexOf("send:") === 0
                         && !root.transferResultIsError && root.transferResult.length > 0
                     onTransferPublicRequested: (fromId, toAddress, amount) => root.transferPublicRequested(fromId, toAddress, amount)
