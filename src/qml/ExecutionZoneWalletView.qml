@@ -350,6 +350,16 @@ Rectangle {
             bridgeIn.noteIsError = isError
         }
 
+        // What blockchain.bridge carries for this account: depositTargetOf's fields and the
+        // account's name as `label`; null while the key or the channel is unknown.
+        function targetFor(accountIdHex, label) {
+            const entry = accountInfoStore.entries[accountIdHex]
+            const target = root.depositTargetOf(accountIdHex, entry ? entry.commitment : "")
+            if (target && label && label.length > 0)
+                target.label = label
+            return target
+        }
+
         // label: the account's name, which the Blockchain app shows for the recipient instead
         // of a raw id.
         function request(accountIdHex, label) {
@@ -358,14 +368,11 @@ Rectangle {
                 bridgeIn.setNote(qsTr("This Basecamp can't ask other apps."), true)
                 return
             }
-            const entry = accountInfoStore.entries[accountIdHex]
-            const target = root.depositTargetOf(accountIdHex, entry ? entry.commitment : "")
+            const target = bridgeIn.targetFor(accountIdHex, label)
             if (!target) {
                 bridgeIn.setNote(qsTr("Couldn't read this account's key or the deposit channel yet. Try again in a moment."), true)
                 return
             }
-            if (label && label.length > 0)
-                target.label = label
             logos.request("blockchain.bridge", target, function (res) {
                 if (res && res.ok)
                     bridgeIn.setNote(qsTr("Opened in the Blockchain app: choose the amount there and confirm."), false)
