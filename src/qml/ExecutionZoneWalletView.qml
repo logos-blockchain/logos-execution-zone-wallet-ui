@@ -105,8 +105,20 @@ Rectangle {
         property bool creatingPrivateAccount: false
         property int publicCountAtCreate: 0
         property int privateCountAtCreate: 0
-        property int createTicks: 0
+        // Seconds each create has waited, each its own: starting one doesn't reset the other.
+        property int publicCreateTicks: 0
+        property int privateCreateTicks: 0
+        readonly property int createTimeoutTicks: 120
         function countOf(model) { return model && model.rowCount ? model.rowCount() : 0 }
+        // lez_core answers "" when it couldn't make the account: that is a failure, not a
+        // success with the account still to come.
+        function createFailed(isPublic, error) {
+            if (isPublic) d.creatingPublicAccount = false
+            else d.creatingPrivateAccount = false
+            console.warn(isPublic ? "createAccountPublic failed:" : "createAccountPrivate failed:", error || "")
+            d.showNotice(LogosNotice.Error, isPublic ? qsTr("Couldn't create a public account. Try again in a moment.")
+                                                     : qsTr("Couldn't create a private account. Try again in a moment."))
+        }
         // Until this is true the backend has not finished deciding whether there
         // is a wallet to open, so "not open" carries no information yet.
         readonly property bool isStartupResolved: backend !== null && backend.isStartupResolved
@@ -941,29 +953,23 @@ Rectangle {
                     if (!backend) { console.warn("backend is null"); return }
                     if (d.creatingPublicAccount) return
                     d.publicCountAtCreate = d.countOf(root.publicAccountModel)
-                    d.createTicks = 0
+                    d.publicCreateTicks = 0
                     d.creatingPublicAccount = true
                     // accountModel updates via NOTIFY when the backend's refreshAccounts()
                     // runs after creation.
                     logos.watch(backend.createAccountPublic(),
-                        null,
-                        function(error) {
-                            d.creatingPublicAccount = false
-                            console.warn("createAccountPublic failed:", error)
-                        })
+                        function(accountId) { if (!accountId) d.createFailed(true, "") },
+                        function(error) { d.createFailed(true, error) })
                 }
                 onCreatePrivateAccountRequested: {
                     if (!backend) { console.warn("backend is null"); return }
                     if (d.creatingPrivateAccount) return
                     d.privateCountAtCreate = d.countOf(root.privateAccountModel)
-                    d.createTicks = 0
+                    d.privateCreateTicks = 0
                     d.creatingPrivateAccount = true
                     logos.watch(backend.createAccountPrivate(),
-                        null,
-                        function(error) {
-                            d.creatingPrivateAccount = false
-                            console.warn("createAccountPrivate failed:", error)
-                        })
+                        function(accountId) { if (!accountId) d.createFailed(false, "") },
+                        function(error) { d.createFailed(false, error) })
                 }
                 onFetchBalancesRequested: {
                     if (!backend) { console.warn("backend is null"); return }
@@ -992,18 +998,31 @@ Rectangle {
         }
     }
 
-    // Clears a New account's Creating… once the account is in its list (see d.creatingPublicAccount).
+    // Clears a New account's Creating… once the account is in its list (see d.creatingPublicAccount),
+    // or says so when it hasn't shown up in two minutes.
     Timer {
         interval: 1000
         repeat: true
         running: d.creatingPublicAccount || d.creatingPrivateAccount
         onTriggered: {
-            d.createTicks += 1
-            const timedOut = d.createTicks >= 120
-            if (d.creatingPublicAccount && (timedOut || d.countOf(root.publicAccountModel) > d.publicCountAtCreate))
-                d.creatingPublicAccount = false
-            if (d.creatingPrivateAccount && (timedOut || d.countOf(root.privateAccountModel) > d.privateCountAtCreate))
-                d.creatingPrivateAccount = false
+            if (d.creatingPublicAccount) {
+                d.publicCreateTicks += 1
+                if (d.countOf(root.publicAccountModel) > d.publicCountAtCreate) {
+                    d.creatingPublicAccount = false
+                } else if (d.publicCreateTicks >= d.createTimeoutTicks) {
+                    d.creatingPublicAccount = false
+                    d.showNotice(LogosNotice.Warning, qsTr("The new public account hasn't appeared after two minutes."))
+                }
+            }
+            if (d.creatingPrivateAccount) {
+                d.privateCreateTicks += 1
+                if (d.countOf(root.privateAccountModel) > d.privateCountAtCreate) {
+                    d.creatingPrivateAccount = false
+                } else if (d.privateCreateTicks >= d.createTimeoutTicks) {
+                    d.creatingPrivateAccount = false
+                    d.showNotice(LogosNotice.Warning, qsTr("The new private account hasn't appeared after two minutes."))
+                }
+            }
         }
     }
 }
