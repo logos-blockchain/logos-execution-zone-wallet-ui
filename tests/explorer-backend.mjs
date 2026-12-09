@@ -71,6 +71,26 @@ test("explorer: a network without a channel has no source, and says so in words"
   expectEqual(await onExplorer(app, "root.connectionStatus"), "", "search, with nothing to read");
 });
 
+test("explorer: the node check asks the Blockchain app's module, and says when it isn't open", async (app) => {
+  await explorerOnCustom(app);
+  // A channel for this sequencer: the Explorer follows it through the Blockchain node.
+  const channel = "01".repeat(32);
+  await onView(app, `(function () { logos.watch(root.backend.setDepositChannel("${channel}"), function () {}, function () {}); return true })()`);
+  await until(app, "the follower as the source", async () => (await onView(app, "root.backend.explorerSource")) === 1);
+  // No Blockchain app runs in this test: blockchain_module isn't loaded, so the check says so.
+  await until(app, "the node check's answer", async () => (await onView(app, "root.backend.explorerSyncStatus.node")) === 3, 60000);
+  expectEqual(await onView(app, "root.explorerWords.chip"), "Node offline", "the chip");
+  expectEqual(await onView(app, "root.explorerWords.title"), "The Blockchain app isn't open", "the status title");
+  expectEqual(await onView(app, "root.explorerWords.nodeOffline"), true, "the open-the-Blockchain-app offer");
+  // A node on another chain than the network's: said in words, with the chain it is on.
+  const other = JSON.parse(await onView(app, `JSON.stringify(ExplorerStatus.describe({ state: 4, node: 4, nodeChainId: "devnet-x" }, 1, 5, "Testnet"))`));
+  expectEqual(other.chip, "Other network", "the chip for another network");
+  if (!/on chain devnet-x; this wallet is on Testnet/.test(other.line)) throw new Error(`other-network line: ${other.line}`);
+  // Back to no channel, so the follower stops and the other cases see no source.
+  await onView(app, `(function () { logos.watch(root.backend.setDepositChannel(""), function () {}, function () {}); return true })()`);
+  await until(app, "no source again", async () => (await onView(app, "root.backend.explorerSource")) === 3);
+});
+
 test("explorer: a page's answer arrives later, by signal, filed by its key", async (app) => {
   await explorerOnCustom(app);
   const r = JSON.parse(await onView(app, `(function () {

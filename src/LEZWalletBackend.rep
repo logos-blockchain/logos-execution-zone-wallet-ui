@@ -89,7 +89,7 @@ class LEZWalletBackend
     // Recent blocks, newest first; the 2 s tip poll prepends, explorerLoadMoreBlocks appends.
     PROP(QVariantList explorerRecentBlocks READONLY)
     PROP(qlonglong explorerChainHeight=0 READONLY)
-    // { state, blockId, replayedSlot, targetSlot, startError, node, nodeUrl }, codes the view words:
+    // { state, blockId, replayedSlot, targetSlot, startError, node, nodeUrl, nodeChainId }, codes the view words:
     //   state: 0 waiting, 1 unavailable, 2 starting, 3 syncing (replayedSlot of targetSlot when
     //     targetSlot > 0), 4 up to date, 5 stalled, 6 stopped, 7 start failed (startError),
     //     8 error (a status this app can't read, or a state it doesn't know), 9 the indexer
@@ -98,7 +98,9 @@ class LEZWalletBackend
     //     4 initialisation: a locked or unwritable store, a bad field or no node, 14 the previous
     //     start still holds the store), -1 the follower's home couldn't be set up, -2 the saved
     //     config doesn't parse as this LEZ version's, -3 lez_core didn't answer yet; 0 none.
-    //   node (follower only): 0 not checked, 1 answering at nodeUrl, 2 not answering.
+    //   node (follower only), from the Blockchain app's blockchain_module: 0 not checked, 1 its node
+    //     runs, 2 its node isn't running, 3 the Blockchain app's module isn't loaded, 4 its node is on
+    //     another network (nodeChainId, compared with the network's chain id from metadata.json).
     PROP(QVariantMap explorerSyncStatus READONLY)
     // The follower's config JSON in effect, and the default (Settings' "Reset to default").
     PROP(QString explorerConfigText READONLY)

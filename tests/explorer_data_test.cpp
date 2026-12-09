@@ -132,6 +132,23 @@ static void statusParsers() {
     CHECK_EQ(parseIndexerStatus(false, {}).state, int(ExplorerState::Unreachable));
 }
 
+// The node check through the Blockchain app's blockchain_module (ExplorerService::probeNode).
+static void nodeCheck() {
+    // The module isn't loaded or doesn't answer in time: the Blockchain app isn't open.
+    CHECK_EQ(nodeVerdict(QStringLiteral("object_unavailable"), false, QString(), QStringLiteral("0.3.1")), int(ExplorerNode::AppNotOpen));
+    CHECK_EQ(nodeVerdict(QStringLiteral("timeout"), false, QString(), QString()), int(ExplorerNode::AppNotOpen));
+    // The module answers "The node is not running.".
+    CHECK_EQ(nodeVerdict(QString(), false, QString(), QStringLiteral("0.3.1")), int(ExplorerNode::NotRunning));
+    // Running, on this network's chain, or with no chain id to compare.
+    CHECK_EQ(nodeVerdict(QString(), true, QStringLiteral("0.3.1"), QStringLiteral("0.3.1")), int(ExplorerNode::Answering));
+    CHECK_EQ(nodeVerdict(QString(), true, QString(), QString()), int(ExplorerNode::Answering));
+    CHECK_EQ(nodeVerdict(QString(), true, QStringLiteral("devnet-x"), QString()), int(ExplorerNode::Answering));
+    // Running on another chain than this network's.
+    CHECK_EQ(nodeVerdict(QString(), true, QStringLiteral("devnet-x"), QStringLiteral("0.3.1")), int(ExplorerNode::OtherNetwork));
+    // The chain id didn't come back: not called another network on a guess.
+    CHECK_EQ(nodeVerdict(QString(), true, QString(), QStringLiteral("0.3.1")), int(ExplorerNode::Answering));
+}
+
 static void config() {
     const QString net = QString(64, QLatin1Char('b'));
     const QJsonObject old = parseExact(R"({"allow_chain_reset":true,"channel_id":"0101010101010101010101010101010101010101010101010101010101010101",
@@ -181,6 +198,7 @@ int main() {
     indexerShapes();
     coreShapes();
     statusParsers();
+    nodeCheck();
     config();
     newestTxsProbe();
     if (failures) {

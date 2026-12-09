@@ -173,6 +173,8 @@ private:
     bool m_probeInFlight = false;
     int m_pollsSinceProbe = 1000; // probe on the first poll
     QString m_nodeUrl;
+    // The chain id the Blockchain app's node reported, "" when not asked or not answered.
+    QString m_nodeChainId;
 
     // The feed.
     quint64 m_newestLoadedId = 0;

@@ -134,6 +134,7 @@ void ExplorerService::setNetwork(const Network& network) {
     m_probeInFlight = false;
     m_node = ExplorerNode::Unchecked;
     m_nodeUrl.clear();
+    m_nodeChainId.clear();
     m_pollsSinceProbe = 1000;
     m_lastStartError = 0;
     m_autoStartRetriesLeft = 0;
@@ -216,17 +217,20 @@ void ExplorerService::publishStatus(const SyncStatus& parsed) {
     status.insert(QStringLiteral("startError"), shown.startError);
     status.insert(QStringLiteral("node"), m_source == kSourceNode ? m_node : int(ExplorerNode::Unchecked));
     status.insert(QStringLiteral("nodeUrl"), m_source == kSourceNode ? m_nodeUrl : QString());
+    status.insert(QStringLiteral("nodeChainId"), m_source == kSourceNode ? m_nodeChainId : QString());
     setSyncStatus(status);
 }
 
 void ExplorerService::publishNode(int node) {
-    if (m_node == node && m_syncStatus.value(QStringLiteral("nodeUrl")).toString() == m_nodeUrl) {
+    if (m_node == node && m_syncStatus.value(QStringLiteral("nodeUrl")).toString() == m_nodeUrl
+        && m_syncStatus.value(QStringLiteral("nodeChainId")).toString() == m_nodeChainId) {
         return;
     }
     m_node = node;
     QVariantMap status = m_syncStatus;
     status.insert(QStringLiteral("node"), node);
     status.insert(QStringLiteral("nodeUrl"), m_nodeUrl);
+    status.insert(QStringLiteral("nodeChainId"), m_nodeChainId);
     setSyncStatus(status);
 }
 
@@ -1030,34 +1034,47 @@ QString ExplorerService::nodeUrlFromConfig() const {
 }
 
 // lez_core reports a missing Blockchain node only in its log (getStatus stays "Starting"), so the
-// node is asked directly; the answer goes out as syncStatus.node. Node mode only.
+// node is asked about through the Blockchain app's own module, blockchain_module, an optional
+// dependency: get_cryptarchia_info says whether its node runs ("The node is not running."), and an
+// unavailable module means the Blockchain app isn't open. get_chain_id then says which network the
+// node is on, compared with this network's chain id from metadata.json. The answer goes out as
+// syncStatus.node (and nodeChainId). Node mode only: with an indexer nothing is asked.
 void ExplorerService::probeNode() {
     if (m_probeInFlight || m_source != kSourceNode) {
         return;
     }
-    const QString url = nodeUrlFromConfig();
-    if (url.isEmpty()) {
-        return;
-    }
-    m_nodeUrl = url;
-    if (!m_net) {
-        m_net = new QNetworkAccessManager(this);
-    }
-    QNetworkRequest req(QUrl(url + QStringLiteral("/cryptarchia/info")));
-    req.setTransferTimeout(kNodeProbeTimeoutMs);
+    m_nodeUrl = nodeUrlFromConfig();
     m_probeInFlight = true;
     const quint64 gen = m_generation;
-    QNetworkReply* reply = m_net->get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, gen]() {
-        reply->deleteLater();
-        if (gen != m_generation) {
-            return;
-        }
-        m_probeInFlight = false;
-        // Any HTTP answer means a node is listening there; only no answer at all is "not running".
-        const bool reachable = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid();
-        publishNode(reachable ? ExplorerNode::Answering : ExplorerNode::NotRunning);
-    });
+    const QPointer<ExplorerService> self(this);
+    const QString expected = m_network.chainId;
+    m_modules->blockchain_module.get_cryptarchia_infoAsyncResult(
+        [self, gen, expected](logos::AsyncResult<LogosResult> info) {
+            if (!self || gen != self->m_generation) {
+                return;
+            }
+            const QString callError = QString::fromStdString(info.error.code);
+            const bool running = info.ok() && info.value.success;
+            if (!callError.isEmpty() || !running || expected.isEmpty()) {
+                self->m_probeInFlight = false;
+                self->m_nodeChainId.clear();
+                self->publishNode(nodeVerdict(callError, running, QString(), expected));
+                return;
+            }
+            self->m_modules->blockchain_module.get_chain_idAsyncResult(
+                [self, gen, expected](logos::AsyncResult<LogosResult> chain) {
+                    if (!self || gen != self->m_generation) {
+                        return;
+                    }
+                    self->m_probeInFlight = false;
+                    self->m_nodeChainId = chain.ok() && chain.value.success
+                                              ? chain.value.value.toString().trimmed() : QString();
+                    self->publishNode(nodeVerdict(QString::fromStdString(chain.error.code), true,
+                                                  self->m_nodeChainId, expected));
+                },
+                Timeout(kNodeProbeTimeoutMs));
+        },
+        Timeout(kNodeProbeTimeoutMs));
 }
 
 // ---- The saved config ------------------------------------------------------------------------

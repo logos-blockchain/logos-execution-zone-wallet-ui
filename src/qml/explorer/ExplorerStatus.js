@@ -9,7 +9,7 @@ var State = {
     Stalled: 5, Stopped: 6, StartFailed: 7, Error: 8, Unreachable: 9
 }
 var Source = { Waiting: 0, Node: 1, Indexer: 2, Unavailable: 3 }
-var Node = { Unchecked: 0, Answering: 1, NotRunning: 2 }
+var Node = { Unchecked: 0, Answering: 1, NotRunning: 2, AppNotOpen: 3, OtherNetwork: 4 }
 
 // Where the Explorer reads from, in words.
 function sourceText(source) {
@@ -49,17 +49,34 @@ function describe(status, source, height, network) {
     const target = Number(s.targetSlot || 0)
     const percent = target > 0 ? Math.min(99, Math.floor(100 * Number(s.replayedSlot || 0) / target)) : 0
     const block = Number(height || 0)
-    const nodeOffline = source === Source.Node && Number(s.node || 0) === Node.NotRunning
-                        && state !== State.UpToDate
+    const node = source === Source.Node ? Number(s.node || 0) : Node.Unchecked
+    // The Blockchain app's node is off, or the app isn't open: the dialog offers to open it.
+    const nodeOffline = (node === Node.NotRunning || node === Node.AppNotOpen) && state !== State.UpToDate
     const r = { chip: "", title: "", line: "", tone: "busy", nodeOffline: nodeOffline,
                 readable: state === State.Syncing || state === State.UpToDate || state === State.Stalled,
                 homeState: "Starting", homeError: "" }
 
+    if (nodeOffline && node === Node.AppNotOpen) {
+        r.chip = qsTr("Node offline")
+        r.title = qsTr("The Blockchain app isn't open")
+        r.line = qsTr("The Explorer reads the chain through the Blockchain app's node. Open the Blockchain app and start its node: the Explorer picks it up on its own.")
+        r.tone = "error"
+        return r
+    }
     if (nodeOffline) {
         r.chip = qsTr("Node offline")
-        r.title = qsTr("Can't reach the Blockchain node")
+        r.title = qsTr("The Blockchain node isn't running")
         r.line = qsTr("The Explorer reads the chain through the Blockchain node on this computer. Start it in the Blockchain app: the Explorer picks it up on its own.")
         r.tone = "error"
+        return r
+    }
+    if (node === Node.OtherNetwork) {
+        r.chip = qsTr("Other network")
+        r.title = qsTr("Your Blockchain node is on another network")
+        r.line = qsTr("The Blockchain app's node is on chain %1; this wallet is on %2, so the Explorer can't read it. Switch the node's network in the Blockchain app.")
+                 .arg(String(s.nodeChainId || "")).arg(network)
+        r.tone = "error"
+        r.homeState = "Error"
         return r
     }
     switch (state) {

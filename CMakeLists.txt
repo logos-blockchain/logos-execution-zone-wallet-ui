@@ -21,6 +21,9 @@ foreach(net testnet devnet)
     string(JSON LEZ_${NET}_SEQUENCER GET "${LEZ_METADATA}" lez_networks ${net} sequencer)
     string(JSON LEZ_${NET}_CHANNEL_ID GET "${LEZ_METADATA}" lez_networks ${net} channel_id)
     string(JSON LEZ_${NET}_INDEXER GET "${LEZ_METADATA}" lez_networks ${net} indexer)
+    # The chain id the network's Blockchain node reports (blockchain_module get_chain_id), "" when
+    # not known: the Explorer then doesn't compare it.
+    string(JSON LEZ_${NET}_CHAIN_ID GET "${LEZ_METADATA}" lez_networks ${net} chain_id)
     if(NOT LEZ_${NET}_INDEXER STREQUAL "" AND NOT LEZ_${NET}_INDEXER MATCHES "^https?://[^ \"]+$")
         message(FATAL_ERROR "metadata.json: lez_networks.${net}.indexer must be an http(s) URL or empty")
     endif()
@@ -40,6 +43,8 @@ add_compile_definitions(
     LEZ_DEVNET_CHANNEL_ID="${LEZ_DEVNET_CHANNEL_ID}"
     LEZ_TESTNET_INDEXER="${LEZ_TESTNET_INDEXER}"
     LEZ_DEVNET_INDEXER="${LEZ_DEVNET_INDEXER}"
+    LEZ_TESTNET_CHAIN_ID="${LEZ_TESTNET_CHAIN_ID}"
+    LEZ_DEVNET_CHAIN_ID="${LEZ_DEVNET_CHAIN_ID}"
 )
 
 logos_module(

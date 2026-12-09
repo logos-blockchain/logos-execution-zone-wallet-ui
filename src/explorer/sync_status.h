@@ -58,6 +58,26 @@ enum : int {
 };
 }
 
+// The node check's verdict (ExplorerNode), from the Blockchain app's blockchain_module:
+//   callError  the call's error code, "" when the module answered ("object_unavailable" or
+//              "timeout": the Blockchain app's module isn't loaded or doesn't answer)
+//   running    get_cryptarchia_info succeeded; its "The node is not running." means false
+//   chainId    what get_chain_id said, "" when not asked or not answered
+//   expected   this network's chain id from metadata.json, "" when there is none to compare
+inline int nodeVerdict(const QString& callError, bool running, const QString& chainId, const QString& expected) {
+    if (!callError.isEmpty()) {
+        return ExplorerNode::AppNotOpen;
+    }
+    if (!running) {
+        return ExplorerNode::NotRunning;
+    }
+    if (!expected.isEmpty() && !chainId.isEmpty() && chainId != expected) {
+        return ExplorerNode::OtherNetwork;
+    }
+    return ExplorerNode::Answering;
+}
+
+
 struct SyncStatus {
     int state = ExplorerState::Stopped;
     // Chain height; 0 until reported.

@@ -47,6 +47,8 @@ constexpr int BALANCE_RETRY_MS = 3000;
     // (then the Explorer follows the network's channel through the local Blockchain node).
     const char TESTNET_INDEXER[] = LEZ_TESTNET_INDEXER;
     const char DEVNET_INDEXER[] = LEZ_DEVNET_INDEXER;
+    const char TESTNET_CHAIN_ID[] = LEZ_TESTNET_CHAIN_ID;
+    const char DEVNET_CHAIN_ID[] = LEZ_DEVNET_CHAIN_ID;
     // The sequencer of the wallet last opened: the Explorer reads that network until a wallet
     // says otherwise.
     const char LAST_SEQUENCER_KEY[] = "lastSequencer";
@@ -532,10 +534,12 @@ ExplorerService::Network LEZWalletBackend::explorerNetworkFor(const QString& seq
         n.key = QStringLiteral("testnet");
         n.channelId = QString::fromLatin1(TESTNET_CHANNEL_ID);
         n.indexerUrl = QString::fromLatin1(TESTNET_INDEXER);
+        n.chainId = QString::fromLatin1(TESTNET_CHAIN_ID);
     } else if (a == bareUrl(QString::fromLatin1(DEVNET_URL))) {
         n.key = QStringLiteral("devnet");
         n.channelId = QString::fromLatin1(DEVNET_CHANNEL_ID);
         n.indexerUrl = QString::fromLatin1(DEVNET_INDEXER);
+        n.chainId = QString::fromLatin1(DEVNET_CHAIN_ID);
     } else {
         n.key = a == bareUrl(QString::fromLatin1(LOCALHOST_URL)) ? QStringLiteral("local") : QStringLiteral("custom");
         n.channelId = savedDepositChannel(a);
