@@ -7,7 +7,6 @@ import Logos.Controls
 import "views"
 import "popups"
 import "Base58.js" as Base58
-import "Format.js" as Format
 
 Rectangle {
     id: root
@@ -214,8 +213,8 @@ Rectangle {
         }
     }
 
-    // One send at a time: simulate it, let the user review and adjust the fee,
-    // then send it with exactly the overrides that were reviewed.
+    // One send at a time, with the fee the Send form shows (Low / Market / Fast and any
+    // Advanced overrides): the form estimates it inline, so there is no review step.
     QtObject {
         id: sendFlow
 
@@ -225,8 +224,6 @@ Rectangle {
         property var args: []
         // Whether the real send generates a proof, which takes a while.
         property bool proves: false
-        // Bumped per send, so a late result of an earlier one is dropped.
-        property int generation: 0
 
         function begin(dashboardView, slotName, slotArgs, generatesProof) {
             if (!backend) return
@@ -234,67 +231,24 @@ Rectangle {
             slot = slotName
             args = slotArgs
             proves = generatesProof
-            generation += 1
-            // The fee choice on the Send form (Low / Market / Fast), as fee params.
-            var tierParams = dashboardView.feeParams || ""
-            if (!dashboardView.previewFee) {
-                send(tierParams)
-                return
-            }
-            feeDialog.resetFields()
-            feeDialog.gasLimitEditable = !generatesProof
-            feeDialog.prefill(tierParams)
-            feeDialog.summaryFrom = describeAccount(slotArgs[0])
-            feeDialog.summaryTo = describeAccount(slotArgs[1])
-            feeDialog.summaryAmount = slotArgs[2]
-            feeDialog.open()
-            simulate(tierParams)
-        }
-
-        // An account id (hex) as its short Base58 address; private keys (JSON) as words.
-        function describeAccount(value) {
-            var v = String(value || "")
-            if (/^[0-9a-fA-F]{64}$/.test(v)) return Format.shortenMiddle(Base58.encode(v))
-            return v.indexOf("{") === 0 ? qsTr("Private recipient (keys)") : Format.shortenMiddle(v)
-        }
-
-        function call(feeParamsJson, dryRun, onResult) {
-            logos.watch(backend[slot](args[0], args[1], args[2], feeParamsJson, dryRun),
-                onResult,
-                function(error) { onResult(JSON.stringify({ success: false, error: qsTr("Error: %1").arg(error) })) })
-        }
-
-        function simulate(feeParamsJson) {
-            feeDialog.busy = true
-            feeDialog.errorText = ""
-            const asked = generation
-            call(feeParamsJson, true, function(raw) {
-                if (asked !== generation) return
-                feeDialog.busy = false
-                var obj = null
-                try { obj = JSON.parse(raw) } catch (e) {}
-                if (obj && obj.success && obj.is_dry_run) {
-                    feeDialog.simulatedParams = feeParamsJson
-                    feeDialog.report = obj
-                } else {
-                    feeDialog.report = null
-                    feeDialog.errorText = ffiErrors.format(obj && obj.error ? obj.error : raw)
-                }
-            })
+            send(dashboardView.feeParams || "")
         }
 
         function send(feeParamsJson) {
-            feeDialog.close()
             // Pending for every send, so the button is off and the page says so until the
             // result: a public send makes no proof but still takes a few seconds.
             dashboard.transferPending = true
             dashboard.transferProving = proves
             root.walletProving = proves
-            call(feeParamsJson, false, function(raw) {
-                root.walletProving = false
-                dashboard.transferPending = false
-                ffiErrors.applyTransferResult(dashboard, raw)
-            })
+            logos.watch(backend[slot](args[0], args[1], args[2], feeParamsJson, false),
+                function(raw) { sendFlow.finish(raw) },
+                function(error) { sendFlow.finish(JSON.stringify({ success: false, error: qsTr("Error: %1").arg(error) })) })
+        }
+
+        function finish(raw) {
+            root.walletProving = false
+            dashboard.transferPending = false
+            ffiErrors.applyTransferResult(dashboard, raw)
         }
     }
 
@@ -543,12 +497,6 @@ Rectangle {
         publicAccountModel: root.publicAccountModel
         onAccountChosen: (accountIdHex) => receiveDeposit.answer(accountIdHex)
         onDeclined: receiveDeposit.finish(receiveDeposit.requestId, false, undefined, "cancelled")
-    }
-
-    FeeConfirmDialog {
-        id: feeDialog
-        onSimulateRequested: (feeParamsJson) => sendFlow.simulate(feeParamsJson)
-        onSendRequested: (feeParamsJson) => sendFlow.send(feeParamsJson)
     }
 
     SetLabelDialog {

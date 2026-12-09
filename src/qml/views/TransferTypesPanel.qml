@@ -30,9 +30,6 @@ Item {
         running: root.transferPending
         onTriggered: d.pendingSeconds += 1
     }
-    // The fee is on the form (estimated, refreshed, editable under Advanced), so Send sends
-    // without the confirm dialog.
-    readonly property bool previewFee: false
     // Runs a dry run: (slot, args, feeParamsJson, onResult({ok, report, error})). Set by the
     // app; without it the form shows no estimate and Send works as before.
     property var estimateFee: null

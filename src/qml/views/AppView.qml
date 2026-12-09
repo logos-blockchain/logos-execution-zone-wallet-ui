@@ -29,8 +29,6 @@ Item {
     property bool transferPending: false
     // A private send makes a proof first: the pending line says so.
     property bool transferProving: false
-    // The send flow asks this before a send: review the fee first (the Send tab's switch).
-    readonly property bool previewFee: sendPanel.previewFee
     // The Send tab's fee choice (Low / Market / Fast) as fee params, "" for the defaults.
     readonly property string feeParams: sendPanel.feeParams
     // Runs a dry run for the inline fee: (slot, args, feeParamsJson, onResult({ok, report, error})).
