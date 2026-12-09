@@ -471,9 +471,13 @@ Rectangle {
             receiveDepositDialog.open()
         }
 
+        // The channel the last accepted answer named, so a check can read what was sent.
+        property string answeredChannel: ""
+
         // Answers reqId only if it is still the request on screen.
         function finish(reqId, ok, data, error) {
             if (reqId.length === 0 || reqId !== requestId) return
+            if (ok && data) answeredChannel = String(data.channel_id || "")
             logos.respond(reqId, ok, data, error)
             requestId = ""
             deadline.stop()
