@@ -119,7 +119,7 @@ Item {
                     Layout.fillWidth: false
                     Layout.alignment: Qt.AlignHCenter
                     Layout.topMargin: Theme.spacing.small
-                    Layout.bottomMargin: Theme.spacing.large
+                    Layout.bottomMargin: renameButton.named ? 0 : Theme.spacing.large
                     spacing: Theme.spacing.small
                     LogosButton {
                         objectName: "lezAccountPageSend"
@@ -130,25 +130,28 @@ Item {
                     }
                     // The core adds names and can't change or remove one, and an account's name is
                     // all of its names joined: so a named account can't be renamed from here yet.
-                    // Wrapped: a disabled button gets no hover, and its tooltip is the reason.
-                    Item {
-                        implicitWidth: renameButton.implicitWidth
-                        implicitHeight: renameButton.implicitHeight
-                        LogosButton {
-                            id: renameButton
-                            objectName: "lezAccountPageRename"
-                            readonly property bool named: !!root.row && root.row.name.length > 0
-                            anchors.fill: parent
-                            enabled: !named
-                            text: named ? qsTr("Rename") : qsTr("Name")
-                            onClicked: root.labelRequested(root.row.accountId, root.isPublic)
-                        }
-                        HoverHandler { id: renameHover }
-                        LogosToolTip {
-                            visible: renameButton.named && renameHover.hovered
-                            text: qsTr("The wallet can't change a name once it is set yet.")
-                        }
+                    LogosButton {
+                        id: renameButton
+                        objectName: "lezAccountPageRename"
+                        readonly property bool named: !!root.row && root.row.name.length > 0
+                        enabled: !named
+                        text: named ? qsTr("Rename") : qsTr("Name")
+                        onClicked: root.labelRequested(root.row.accountId, root.isPublic)
                     }
+                }
+                // Why Rename is off, said on the page rather than only in a tooltip.
+                LogosText {
+                    objectName: "lezAccountPageRenameNote"
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.maximumWidth: column.width
+                    Layout.topMargin: Theme.spacing.small
+                    Layout.bottomMargin: Theme.spacing.large
+                    visible: renameButton.named
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: qsTr("A name can't be changed once it is set, yet.")
+                    color: Theme.palette.textTertiary
+                    font.pixelSize: Theme.typography.secondaryText
                 }
             }
 
