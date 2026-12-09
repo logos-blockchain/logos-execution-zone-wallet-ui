@@ -307,7 +307,11 @@ Rectangle {
     Connections {
         target: root.backend
         enabled: root.backend !== null
-        function onLastSyncedBlockChanged() { accountInfoStore.refresh() }
+        // Once a sync has caught up, not on every 100-block chunk of it.
+        function onLastSyncedBlockChanged() {
+            if (root.backend.lastSyncedBlock >= root.backend.currentBlockHeight)
+                accountInfoStore.refresh()
+        }
     }
 
     // The deposit code and where it goes, for a public account: the answer to
