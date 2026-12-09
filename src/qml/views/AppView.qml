@@ -53,9 +53,9 @@ Item {
     property bool bridgeInNoteIsError: false
 
     // --- outputs ---
-    signal createPublicAccountRequested()
-    signal createPrivateAccountRequested()
-    signal fetchBalancesRequested()
+    signal createPublicAccountRequested
+    signal createPrivateAccountRequested
+    signal fetchBalancesRequested
     signal transferPublicRequested(string fromAccountId, string toAddress, string amount)
     signal transferPrivateRequested(string fromAccountId, string toKeysJsonOrAddress, string amount)
     signal transferPrivateOwnedRequested(string fromAccountId, string toAccountId, string amount)
@@ -76,7 +76,9 @@ Item {
     // A dry run of a send, for the Send form's fee: answer with feeEstimated(ticket, result).
     signal feeEstimateRequested(int ticket, string slotName, var slotArgs, string feeParamsJson)
 
-    function feeEstimated(ticket, result) { sendPanel.feeEstimated(ticket, result) }
+    function feeEstimated(ticket, result) {
+        sendPanel.feeEstimated(ticket, result);
+    }
 
     // The account whose page is open on the Accounts tab; "" shows the list. Leaving the tab
     // closes it, as a detail screen closes when another tab is chosen in the other wallets.
@@ -113,7 +115,7 @@ Item {
                 onCreatePublicAccountRequested: root.createPublicAccountRequested()
                 onCreatePrivateAccountRequested: root.createPrivateAccountRequested()
                 onLabelRequested: (accountId, isPublic) => root.labelRequested(accountId, isPublic)
-                onAccountOpened: (id) => root.openAccountId = id
+                onAccountOpened: id => root.openAccountId = id
             }
             AccountPage {
                 objectName: "lezAccountPage"
@@ -121,11 +123,11 @@ Item {
                 visible: root.openAccountId.length > 0
                 row: root.openAccountId.length > 0 ? accountsPanel.rowFor(root.openAccountId) : null
                 accountInfo: root.accountInfo
-                onAccountInfoWanted: (accountIdHex) => root.accountInfoWanted(accountIdHex)
+                onAccountInfoWanted: accountIdHex => root.accountInfoWanted(accountIdHex)
                 onBackRequested: root.openAccountId = ""
                 onSendRequested: (id, isPublic) => {
-                    root.tabRequested("send")
-                    sendPanel.preselect(id, isPublic)
+                    root.tabRequested("send");
+                    sendPanel.preselect(id, isPublic);
                 }
                 onLabelRequested: (accountId, isPublic) => root.labelRequested(accountId, isPublic)
             }
@@ -154,10 +156,8 @@ Item {
                     transferPending: root.transferPending
                     transferProving: root.transferProving
                     estimatesFees: root.estimatesFees
-                    onFeeEstimateRequested: (ticket, slotName, slotArgs, feeParamsJson) =>
-                        root.feeEstimateRequested(ticket, slotName, slotArgs, feeParamsJson)
-                    lastSendSucceeded: root.resultOrigin.indexOf("send:") === 0
-                        && !root.transferResultIsError && root.transferResult.length > 0
+                    onFeeEstimateRequested: (ticket, slotName, slotArgs, feeParamsJson) => root.feeEstimateRequested(ticket, slotName, slotArgs, feeParamsJson)
+                    lastSendSucceeded: root.resultOrigin.indexOf("send:") === 0 && !root.transferResultIsError && root.transferResult.length > 0
                     onTransferPublicRequested: (fromId, toAddress, amount) => root.transferPublicRequested(fromId, toAddress, amount)
                     onTransferPrivateRequested: (fromId, toKeys, amount) => root.transferPrivateRequested(fromId, toKeys, amount)
                     onTransferPrivateOwnedRequested: (fromId, toId, amount) => root.transferPrivateOwnedRequested(fromId, toId, amount)
@@ -205,7 +205,7 @@ Item {
                     publicAccountModel: root.publicAccountModel
                     transferPending: root.transferPending
                     onBridgeWithdrawRequested: (fromId, pk, amount) => root.bridgeWithdrawRequested(fromId, pk, amount)
-                    onAccountInfoWanted: (accountIdHex) => root.accountInfoWanted(accountIdHex)
+                    onAccountInfoWanted: accountIdHex => root.accountInfoWanted(accountIdHex)
                     onBridgeInRequested: (accountIdHex, label) => root.bridgeInRequested(accountIdHex, label)
                 }
                 TransferResult {
@@ -240,7 +240,7 @@ Item {
                     networkName: root.networkName
                     channelId: root.channelId
                     channelSaveError: root.channelSaveError
-                    onDepositChannelSaveRequested: (channelIdHex) => root.depositChannelSaveRequested(channelIdHex)
+                    onDepositChannelSaveRequested: channelIdHex => root.depositChannelSaveRequested(channelIdHex)
                     sequencerAddr: root.sequencerAddr
                     storagePath: root.storagePath
                 }

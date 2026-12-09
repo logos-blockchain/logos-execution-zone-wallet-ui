@@ -26,7 +26,7 @@ Item {
     // learns them. This page asks for its own with accountInfoWanted.
     property var accountInfo: ({})
 
-    signal backRequested()
+    signal backRequested
     signal sendRequested(string accountId, bool isPublic)
     signal labelRequested(string accountId, bool isPublic)
     // This public account's initial key and on-chain state are wanted (they arrive in accountInfo).
@@ -176,8 +176,7 @@ Item {
                     spacing: Theme.spacing.small
                     LogosText {
                         Layout.fillWidth: true
-                        text: qsTr("Share this address to receive public transfers. To bring tokens "
-                                      + "in from the Blockchain app, deposit to it there.")
+                        text: qsTr("Share this address to receive public transfers. To bring tokens " + "in from the Blockchain app, deposit to it there.")
                         wrapMode: Text.WordWrap
                         color: Theme.palette.textSecondary
                         font.pixelSize: Theme.typography.secondaryText
@@ -213,9 +212,15 @@ Item {
                             Accessible.name: qsTr("Copy address")
                             objectName: "lezAccountPageCopyAddress"
                             value: root.address
-                            LogosToolTip { text: qsTr("Copy address"); visible: copyAddressButton.hovered; delay: 400 }
+                            LogosToolTip {
+                                text: qsTr("Copy address")
+                                visible: copyAddressButton.hovered
+                                delay: 400
+                            }
                         }
-                        Item { Layout.fillWidth: true }
+                        Item {
+                            Layout.fillWidth: true
+                        }
                     }
                     // Until the account's first credit: the key a first transfer must carry.
                     ColumnLayout {
@@ -246,9 +251,15 @@ Item {
                                 objectName: "lezAccountPageCopyInitialKey"
                                 visible: d.initialKey.length > 0
                                 value: d.initialKey
-                                LogosToolTip { text: qsTr("Copy initial key"); visible: copyInitialKeyButton.hovered; delay: 400 }
+                                LogosToolTip {
+                                    text: qsTr("Copy initial key")
+                                    visible: copyInitialKeyButton.hovered
+                                    delay: 400
+                                }
                             }
-                            Item { Layout.fillWidth: true }
+                            Item {
+                                Layout.fillWidth: true
+                            }
                         }
                         LogosText {
                             objectName: "lezAccountPageInitialKeyNote"
@@ -258,11 +269,7 @@ Item {
                             // The wallet holding an account's key counts it as admitted, so a send
                             // from this wallet's own accounts needs no initial key (LEZ v0.4.1,
                             // wallet account_manager); only another wallet's first send does.
-                            text: qsTr("This account hasn't received anything yet. Your other accounts "
-                                       + "in this wallet can send to it as it is. From anywhere else: "
-                                       + "bridge in from the Blockchain app, or share this key with a "
-                                       + "sender using the LEZ command-line wallet (--to-initial-key). "
-                                       + "After the first transfer, the address is enough.")
+                            text: qsTr("This account hasn't received anything yet. Your other accounts " + "in this wallet can send to it as it is. From anywhere else: " + "bridge in from the Blockchain app, or share this key with a " + "sender using the LEZ command-line wallet (--to-initial-key). " + "After the first transfer, the address is enough.")
                             color: Theme.palette.textTertiary
                             font.pixelSize: Theme.typography.secondaryText
                         }
@@ -285,8 +292,7 @@ Item {
                     spacing: Theme.spacing.small
                     LogosText {
                         Layout.fillWidth: true
-                        text: qsTr("Share these keys to receive privately. A private transfer is "
-                                      + "made out to them.")
+                        text: qsTr("Share these keys to receive privately. A private transfer is " + "made out to them.")
                         wrapMode: Text.WordWrap
                         color: Theme.palette.textSecondary
                         font.pixelSize: Theme.typography.secondaryText
@@ -300,8 +306,7 @@ Item {
                             Layout.maximumWidth: Math.ceil(implicitWidth)
                             Layout.fillWidth: true
                             elide: Text.ElideRight
-                            text: qsTr("Npk %1 · Vpk %2").arg(Format.shortenMiddle(root.keys.nullifier_public_key || ""))
-                                                            .arg(Format.shortenMiddle(root.keys.viewing_public_key || ""))
+                            text: qsTr("Npk %1 · Vpk %2").arg(Format.shortenMiddle(root.keys.nullifier_public_key || "")).arg(Format.shortenMiddle(root.keys.viewing_public_key || ""))
                             textFormat: Text.PlainText
                             font.pixelSize: Theme.typography.secondaryText
                         }
@@ -310,9 +315,15 @@ Item {
                             Accessible.name: qsTr("Copy keys")
                             objectName: "lezAccountPageCopyKeys"
                             value: root.keysJson
-                            LogosToolTip { text: qsTr("Copy keys"); visible: copyKeysButton.hovered; delay: 400 }
+                            LogosToolTip {
+                                text: qsTr("Copy keys")
+                                visible: copyKeysButton.hovered
+                                delay: 400
+                            }
                         }
-                        Item { Layout.fillWidth: true }
+                        Item {
+                            Layout.fillWidth: true
+                        }
                     }
                 }
             }
@@ -331,9 +342,7 @@ Item {
                     spacing: Theme.spacing.small
                     LogosText {
                         Layout.fillWidth: true
-                        text: qsTr("For your own reference and for transfers between your accounts. "
-                                      + "Nobody can send to it, so there is no point sharing it: to be "
-                                      + "paid privately, share the keys above.")
+                        text: qsTr("For your own reference and for transfers between your accounts. " + "Nobody can send to it, so there is no point sharing it: to be " + "paid privately, share the keys above.")
                         wrapMode: Text.WordWrap
                         color: Theme.palette.textSecondary
                         font.pixelSize: Theme.typography.secondaryText

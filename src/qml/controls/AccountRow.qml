@@ -27,20 +27,33 @@ Rectangle {
 
     signal labelRequested(string accountId, bool isPublic)
     // A click on the row itself (not on one of its buttons): open the account's page.
-    signal opened()
+    signal opened
 
     readonly property string address: Base58.encode(root.accountId)
     readonly property var keys: {
-        try { return JSON.parse(root.keysJson || "{}") } catch (e) { return {} }
+        try {
+            return JSON.parse(root.keysJson || "{}");
+        } catch (e) {
+            return {};
+        }
     }
 
     implicitHeight: layout.implicitHeight + 2 * Theme.spacing.small
     radius: Theme.spacing.radiusMedium
     color: rowHover.hovered ? Theme.palette.backgroundTertiary : Theme.palette.backgroundSecondary
-    Behavior on color { ColorAnimation { duration: 120 } }
-    HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
+    Behavior on color {
+        ColorAnimation {
+            duration: 120
+        }
+    }
+    HoverHandler {
+        id: rowHover
+        cursorShape: Qt.PointingHandCursor
+    }
     // Under the buttons: they take their own clicks, so only the rest of the row opens it.
-    TapHandler { onTapped: root.opened() }
+    TapHandler {
+        onTapped: root.opened()
+    }
 
     RowLayout {
         id: layout
@@ -72,8 +85,13 @@ Rectangle {
                     textFormat: Text.PlainText
                     font.bold: true
                     elide: Text.ElideRight
-                    HoverHandler { id: nameHover }
-                    LogosToolTip { visible: nameText.truncated && nameHover.hovered; text: nameText.text }
+                    HoverHandler {
+                        id: nameHover
+                    }
+                    LogosToolTip {
+                        visible: nameText.truncated && nameHover.hovered
+                        text: nameText.text
+                    }
                 }
                 // Only an unnamed account: the core adds labels and can't rename or remove one,
                 // so a second save would append a name rather than change it.
@@ -82,13 +100,21 @@ Rectangle {
                     objectName: "lezEditNameButton"
                     Accessible.name: qsTr("Name this account")
                     visible: !root.name
-                    flat: true; size: Theme.size.controlXSmall; iconSize: Theme.size.iconSmall
+                    flat: true
+                    size: Theme.size.controlXSmall
+                    iconSize: Theme.size.iconSmall
                     iconSource: Qt.resolvedUrl("../icons/edit.svg")
                     iconColor: hovered ? Theme.palette.text : Theme.palette.textTertiary
                     onClicked: root.labelRequested(root.accountId, root.isPublic)
-                    LogosToolTip { text: qsTr("Name this account"); visible: editNameButton.hovered; delay: 400 }
+                    LogosToolTip {
+                        text: qsTr("Name this account")
+                        visible: editNameButton.hovered
+                        delay: 400
+                    }
                 }
-                Item { Layout.fillWidth: true }
+                Item {
+                    Layout.fillWidth: true
+                }
                 LogosText {
                     objectName: "lezAccountBalance"
                     visible: !root.narrow
@@ -127,9 +153,15 @@ Rectangle {
                     visible: root.address.length > 0
                     value: root.address
                     Accessible.name: qsTr("Copy address")
-                    LogosToolTip { text: qsTr("Copy address"); visible: copyAddressButton.hovered; delay: 400 }
+                    LogosToolTip {
+                        text: qsTr("Copy address")
+                        visible: copyAddressButton.hovered
+                        delay: 400
+                    }
                 }
-                Item { Layout.fillWidth: true }
+                Item {
+                    Layout.fillWidth: true
+                }
             }
 
             RowLayout {
@@ -147,8 +179,7 @@ Rectangle {
                     Layout.minimumWidth: 0
                     Layout.maximumWidth: Math.ceil(implicitWidth)
                     elide: Text.ElideRight
-                    text: qsTr("Npk %1 · Vpk %2").arg(Format.shortenMiddle(root.keys.nullifier_public_key || ""))
-                                                    .arg(Format.shortenMiddle(root.keys.viewing_public_key || ""))
+                    text: qsTr("Npk %1 · Vpk %2").arg(Format.shortenMiddle(root.keys.nullifier_public_key || "")).arg(Format.shortenMiddle(root.keys.viewing_public_key || ""))
                     textFormat: Text.PlainText
                     font.pixelSize: Theme.typography.secondaryText
                 }
@@ -157,11 +188,16 @@ Rectangle {
                     objectName: "lezAccountKeysCopy"
                     value: root.keysJson
                     Accessible.name: qsTr("Copy keys")
-                    LogosToolTip { text: qsTr("Copy keys: what someone needs to send to this account privately"); visible: copyKeysButton.hovered; delay: 400 }
+                    LogosToolTip {
+                        text: qsTr("Copy keys: what someone needs to send to this account privately")
+                        visible: copyKeysButton.hovered
+                        delay: 400
+                    }
                 }
-                Item { Layout.fillWidth: true }
+                Item {
+                    Layout.fillWidth: true
+                }
             }
         }
-
     }
 }

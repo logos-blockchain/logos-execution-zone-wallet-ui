@@ -65,10 +65,7 @@ ColumnLayout {
         objectName: "lezSettingsChannel"
         Layout.fillWidth: true
         label: qsTr("Deposit channel")
-        help: d.channelEditable
-              ? qsTr("The channel this sequencer posts to on the Logos Blockchain. Bridging in is off until it is set.")
-              : qsTr("Where a deposit into this wallet goes on the Logos Blockchain. It comes with the app for %1.")
-                    .arg(root.networkName.length > 0 ? root.networkName : qsTr("this network"))
+        help: d.channelEditable ? qsTr("The channel this sequencer posts to on the Logos Blockchain. Bridging in is off until it is set.") : qsTr("Where a deposit into this wallet goes on the Logos Blockchain. It comes with the app for %1.").arg(root.networkName.length > 0 ? root.networkName : qsTr("this network"))
         error: !d.typedValid ? qsTr("A channel ID is 64 hex characters.") : root.channelSaveError
 
         Value {

@@ -127,8 +127,7 @@ ColumnLayout {
                     text: qsTr("Bridge in Blockchain app")
                     variant: LogosButton.Variant.Primary
                     enabled: d.keyKnown && root.channelId.length > 0
-                    onClicked: root.bridgeInRequested(d.accountHex,
-                                                      accountPicker.nameFor(accountPicker.currentText, d.accountHex))
+                    onClicked: root.bridgeInRequested(d.accountHex, accountPicker.nameFor(accountPicker.currentText, d.accountHex))
                 }
                 Hint {
                     objectName: "lezBridgeNote"
