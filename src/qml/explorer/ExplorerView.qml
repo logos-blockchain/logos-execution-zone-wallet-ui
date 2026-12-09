@@ -241,7 +241,7 @@ Rectangle {
         spacing: Theme.spacing.medium
 
         // Back / forward / refresh / home, then search on the same row; search takes its own
-        // row when the window is too narrow for both.
+        // row when the window is too narrow for both. Enter searches.
         GridLayout {
             Layout.fillWidth: true
             columns: width < Theme.breakpoints.tablet ? 1 : 2
@@ -258,33 +258,28 @@ Rectangle {
                 onHomeClicked: root.goHome()
             }
 
-            // The query and Search, stacked when there isn't room for both side by side.
-            // Enter searches, as the button does.
-            GridLayout {
-                id: searchRow
+            LogosSearchBar {
+                id: searchBar
+                objectName: "lezExplorerSearchField"
                 Layout.fillWidth: true
-                columns: width < Theme.breakpoints.tablet / 2 ? 1 : 2
-                columnSpacing: Theme.spacing.small
-                rowSpacing: Theme.spacing.small
                 // Only searchable once the sequencer is actually answering.
                 enabled: root.connectionStatus === "Connected"
+                placeholderText: enabled
+                    ? qsTr("Block number, block hash, tx hash or account")
+                    : qsTr("Connect a sequencer to search…")
+                onSubmitted: (text) => d.search(text)
+            }
+        }
 
-                LogosSearchBar {
-                    id: searchBar
-                    objectName: "lezExplorerSearchField"
-                    Layout.fillWidth: true
-                    placeholderText: searchRow.enabled
-                        ? qsTr("Block number, block hash, tx hash or account")
-                        : qsTr("Connect a sequencer to search…")
-                    onSubmitted: (text) => d.search(text)
-                }
-                LogosButton {
-                    objectName: "lezExplorerSearchButton"
-                    Layout.fillWidth: searchRow.columns === 1
-                    text: qsTr("Search")
-                    enabled: searchBar.text.trim().length > 0
-                    onClicked: d.search(searchBar.text)
-                }
+        // The search bar shows the key of the page shown, however it was opened (a search, a
+        // row, Back, "View in explorer"): what was looked up. Empty at home.
+        Connections {
+            target: d
+            function onShownChanged() {
+                const page = d.shown
+                searchBar.text = page.type === "search" ? (page.query || "")
+                               : page.type === "home" || page.param === undefined ? ""
+                               : String(page.param)
             }
         }
 
