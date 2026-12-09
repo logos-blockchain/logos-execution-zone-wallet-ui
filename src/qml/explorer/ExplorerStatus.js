@@ -79,7 +79,8 @@ function describe(status, source, height, network) {
     case State.Syncing:
         r.chip = target > 0 ? qsTr("Syncing %1%").arg(percent) : qsTr("Syncing")
         r.line = target > 0 ? qsTr("Syncing with the chain · %1%").arg(percent)
-                            : qsTr("Syncing with the chain · block %1").arg(block > 0 ? block : "—")
+               : block > 0 ? qsTr("Syncing with the chain · block %1").arg(block)
+               : qsTr("Syncing with the chain")
         r.homeState = "Syncing"
         break
     case State.UpToDate:
@@ -90,7 +91,8 @@ function describe(status, source, height, network) {
         break
     case State.Stalled:
         r.chip = qsTr("Stalled")
-        r.line = qsTr("Stalled at block %1. Blocks up to there can still be browsed.").arg(block > 0 ? block : "—")
+        r.line = block > 0 ? qsTr("Stalled at block %1. Blocks up to there can still be browsed.").arg(block)
+                           : qsTr("Stalled. The blocks read so far can still be browsed.")
         r.tone = "error"
         r.homeState = "Stalled"
         break
