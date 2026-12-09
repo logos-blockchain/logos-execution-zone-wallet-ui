@@ -37,7 +37,8 @@ Item {
     property int currentBlockHeight: 0
     property string sequencerAddr: ""
     property string syncProblem: ""
-    property var networkPresets: []
+    // The wallet's network: its key ("testnet", "devnet", "local", "custom") and its name in words.
+    property string networkKey: ""
     property string networkName: ""
     property string storagePath: ""
     // The LEZ channel on the Logos Blockchain this wallet's sequencer posts to (hex).
@@ -194,6 +195,7 @@ Item {
                     accountInfo: root.accountInfo
                     bridgeInNote: root.bridgeInNote
                     bridgeInNoteIsError: root.bridgeInNoteIsError
+                    networkKey: root.networkKey
                     networkName: root.networkName
                     publicAccountModel: root.publicAccountModel
                     transferPending: root.transferPending

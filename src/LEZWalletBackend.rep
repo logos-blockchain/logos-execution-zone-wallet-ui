@@ -14,8 +14,13 @@ class LEZWalletBackend
     PROP(int currentBlockHeight READONLY)
     PROP(QString sequencerAddr READONLY)
     PROP(QString testnetUrl READONLY)
-    // The channel a deposit into this wallet names: metadata.json's lez_testnet.channel_id while
-    // the wallet uses the testnet sequencer, else "" (unknown: not guessed for other sequencers).
+    // The open wallet's network: "testnet" or "devnet" (a preset from metadata.json's
+    // lez_networks, matched by sequencer), "local", "custom" (any other sequencer), or "" with
+    // no wallet open. Views name it in their own words.
+    PROP(QString networkKey READONLY)
+    // The channel a deposit into this wallet names: the preset's channel_id from metadata.json on
+    // testnet and devnet, else the one the person set for this sequencer, else "" (unknown: not
+    // guessed, and bridging in stays off).
     PROP(QString depositChannelId READONLY)
     PROP(QString localhostUrl READONLY)
     PROP(QString devnetUrl READONLY)

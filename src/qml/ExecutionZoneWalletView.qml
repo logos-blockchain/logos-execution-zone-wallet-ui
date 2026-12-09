@@ -562,16 +562,17 @@ Rectangle {
 
     // ---- The LEZ app's frame: title, network and wallet chips, tabs -----------
 
-    // The network the open wallet talks to, by preset name.
-    function networkNameOf(addr) {
-        var a = String(addr || "").replace(/\/+$/, "")
-        if (!root.backend || a.length === 0) return ""
-        var presets = [[qsTr("Testnet"), root.backend.testnetUrl], [qsTr("Devnet"), root.backend.devnetUrl],
-                       [qsTr("Local"), root.backend.localhostUrl]]
-        for (var i = 0; i < presets.length; ++i)
-            if (String(presets[i][1] || "").replace(/\/+$/, "") === a) return presets[i][0]
-        return qsTr("Custom")
+    // The open wallet's network (the backend's networkKey), in words; "" with no wallet open.
+    function networkNameOf(key) {
+        switch (key) {
+        case "testnet": return qsTr("Testnet")
+        case "devnet":  return qsTr("Devnet")
+        case "local":   return qsTr("Local")
+        case "custom":  return qsTr("Custom")
+        default:        return ""
+        }
     }
+    readonly property string networkKey: root.backend ? root.backend.networkKey : ""
     // ---- Tabs, by key. Unlocked: the app's tabs; on the way in: the wallet's own screens.
     property string currentTab: "wallet"
     // The header's chips: the network, then the wallet's sync against it. Beside the title,
@@ -579,7 +580,7 @@ Rectangle {
     readonly property bool narrow: width < 760
 
     component NetworkChip: LogosBadge {
-        readonly property string name: root.networkNameOf(root.backend ? root.backend.sequencerAddr : "")
+        readonly property string name: root.networkNameOf(root.networkKey)
         Layout.alignment: Qt.AlignVCenter
         visible: d.isWalletOpen && name.length > 0
         text: name
@@ -869,7 +870,8 @@ Rectangle {
                     estimator.run(slotName, slotArgs, feeParamsJson,
                                   function (result) { dashboardView.feeEstimated(ticket, result) })
                 page: root.currentTab
-                networkName: root.networkNameOf(backend ? backend.sequencerAddr : "")
+                networkKey: root.networkKey
+                networkName: root.networkNameOf(root.networkKey)
                 storagePath: backend ? backend.storagePath : ""
                 accountModel: root.accountModel
                 publicAccountModel: root.publicAccountModel
@@ -889,9 +891,6 @@ Rectangle {
                 onAccountInfoWanted: (accountIdHex) => accountInfoStore.want(accountIdHex)
                 onBridgeInRequested: (accountIdHex) => bridgeIn.request(accountIdHex)
                 syncProblem: root.syncProblemShown
-                networkPresets: backend ? [{ name: "Devnet", url: backend.devnetUrl },
-                                           { name: "Testnet", url: backend.testnetUrl },
-                                           { name: "Localhost", url: backend.localhostUrl }] : []
 
                 creatingPublicAccount: d.creatingPublicAccount
                 creatingPrivateAccount: d.creatingPrivateAccount

@@ -31,13 +31,13 @@ constexpr int BALANCE_RETRY_MS = 3000;
     const char CONFIG_PATH_KEY[] = "configPath";
     const char STORAGE_PATH_KEY[] = "storagePath";
     const char LEZ_MODULE[] = "lez_core";
-    // From metadata.json's lez_testnet preset (CMakeLists.txt passes them in).
+    // The presets from metadata.json's lez_networks (CMakeLists.txt passes them in). Devnet is
+    // the developers' pre-release network; users get testnet by default.
     const char TESTNET_URL[] = LEZ_TESTNET_SEQUENCER;
     const char TESTNET_CHANNEL_ID[] = LEZ_TESTNET_CHANNEL_ID;
+    const char DEVNET_URL[] = LEZ_DEVNET_SEQUENCER;
+    const char DEVNET_CHANNEL_ID[] = LEZ_DEVNET_CHANNEL_ID;
     const char LOCALHOST_URL[] = "http://127.0.0.1:3040";
-    // The developers' pre-release network: seq-0 of the v0.4.0-rc3 devnet deployment, until it
-    // has a DNS name. Users get testnet by default.
-    const char DEVNET_URL[] = "http://46.225.45.199:3040";
     const int WALLET_FFI_SUCCESS = 0;
     // wallet_ffi_open: the storage did not decrypt (wrong password, or a damaged file).
     const int WALLET_FFI_WRONG_PASSWORD = 25;
@@ -124,6 +124,14 @@ constexpr int BALANCE_RETRY_MS = 3000;
         return QDir(base).filePath(QStringLiteral("lez_wallet"));
     }
 
+    // A sequencer URL as the presets are compared: trimmed, without trailing slashes.
+    QString bareUrl(QString url) {
+        url = url.trimmed();
+        while (url.endsWith(QLatin1Char('/')))
+            url.chop(1);
+        return url;
+    }
+
     // createNew()'s reply shape (see the .rep): the recovery phrase has to reach
     // the view, so success cannot be signalled by an empty string the way the
     // other slots do.
@@ -155,6 +163,7 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     setLastSyncedBlock(0);
     setCurrentBlockHeight(0);
     setTestnetUrl(QString::fromLatin1(TESTNET_URL));
+    setNetworkKey(QString());
     setDepositChannelId(QString());
     setLocalhostUrl(QString::fromLatin1(LOCALHOST_URL));
     setDevnetUrl(QString::fromLatin1(DEVNET_URL));
@@ -431,17 +440,26 @@ void LEZWalletBackend::refreshSequencerAddr()
     if (sequencerAddr() != addr)
         setSequencerAddr(addr);
 
-    // The deposit channel is known only for the testnet preset this release ships. For localhost
-    // or any other sequencer it isn't guessed: "" means unknown, and a deposit answer leaves it out.
-    const auto bare = [](QString url) {
-        url = url.trimmed();
-        while (url.endsWith(QLatin1Char('/')))
-            url.chop(1);
-        return url;
-    };
-    const QString channel = bare(addr) == bare(QString::fromLatin1(TESTNET_URL))
-                                ? QString::fromLatin1(TESTNET_CHANNEL_ID)
-                                : QString();
+    // The network is the preset whose sequencer this is; the deposit channel is that preset's.
+    // Any other sequencer's channel isn't guessed: "" means unknown.
+    const QString a = bareUrl(addr);
+    QString key;
+    QString channel;
+    if (a.isEmpty()) {
+        key = QString();
+    } else if (a == bareUrl(QString::fromLatin1(TESTNET_URL))) {
+        key = QStringLiteral("testnet");
+        channel = QString::fromLatin1(TESTNET_CHANNEL_ID);
+    } else if (a == bareUrl(QString::fromLatin1(DEVNET_URL))) {
+        key = QStringLiteral("devnet");
+        channel = QString::fromLatin1(DEVNET_CHANNEL_ID);
+    } else if (a == bareUrl(QString::fromLatin1(LOCALHOST_URL))) {
+        key = QStringLiteral("local");
+    } else {
+        key = QStringLiteral("custom");
+    }
+    if (networkKey() != key)
+        setNetworkKey(key);
     if (depositChannelId() != channel)
         setDepositChannelId(channel);
 }

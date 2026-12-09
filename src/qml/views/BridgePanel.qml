@@ -23,6 +23,7 @@ ColumnLayout {
     // How the last L1 → LEZ bridge request went, in words.
     property string bridgeInNote: ""
     property bool bridgeInNoteIsError: false
+    property string networkKey: ""
     property string networkName: ""
     property bool transferPending: false
     // Which direction is open, so a result shows only under the one that sent it.
@@ -83,6 +84,7 @@ ColumnLayout {
             objectName: "lezBridgeDeposit"
             publicAccountModel: root.publicAccountModel
             channelId: root.channelId
+            networkKey: root.networkKey
             networkName: root.networkName
             accountInfo: root.accountInfo
             bridgeNote: root.bridgeInNote
