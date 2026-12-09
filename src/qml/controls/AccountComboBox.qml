@@ -12,26 +12,40 @@ import "../Units.js" as Units
 // Picks one of your accounts. Closed: its name and short address. Open: one line per account,
 // name, short address and balance; nothing to act on, since picking is the only thing to do
 // here (copy is on the Accounts tab). An account is picked as soon as there is one, so a form
-// never starts on an empty choice: the first, or with preferFunded the one holding the most,
-// until the person picks one themselves.
+// never starts on an empty choice: the first, or with preferFunded the one holding the most.
+// That pick is made once: a later balance change never moves it, since the person may already
+// have filled in the form for the account shown.
 LogosComboBox {
     id: root
 
     // Pick the first account whenever the list fills or changes under an empty choice.
     property bool autoSelectFirst: true
-    // Pick the account with the largest balance instead of the first (a form paying from it),
-    // and follow the balances as they load, until the person picks one.
+    // Pick the account with the largest balance instead of the first (a form paying from it).
+    // Until the first balance is known the first account is shown; the pick is made once the
+    // balances have loaded, and then kept.
     property bool preferFunded: false
+    // Set while the form using this picker holds input (a recipient, an amount): no automatic
+    // pick then, not even the first one by balance.
+    property bool keepPick: false
     // Set when the person (or the page that opened the form) chose the account.
     property bool userPicked: false
     onActivated: userPicked = true
-    onModelChanged: userPicked = false
+    onModelChanged: {
+        userPicked = false
+        d.settled = false
+    }
 
-    function bestIndex() {
-        if (!preferFunded) return 0
-        var best = 0, bestBal = ""
+    QtObject {
+        id: d
+        // The automatic pick by balance has been made: balance changes leave it alone.
+        property bool settled: false
+    }
+
+    // The row holding the most, or -1 while no balance is known.
+    function fundedIndex() {
+        var best = -1, bestBal = ""
         for (var i = 0; i < rowsInfo.count; ++i) {
-            var o = rowsInfo.objectAt(i)
+            var o = rowsInfo.objectAt(i) as AccountInfo
             var b = o ? o.balance : ""
             if (b.length > 0 && (bestBal.length === 0 || Units.compareLepta(b, bestBal) > 0)) { best = i; bestBal = b }
         }
@@ -39,10 +53,12 @@ LogosComboBox {
     }
     function autoPick() {
         if (!autoSelectFirst || count === 0) return
-        if (currentIndex < 0 || (preferFunded && !userPicked)) {
-            var i = bestIndex()
-            if (i !== currentIndex) currentIndex = i
-        }
+        if (currentIndex < 0) currentIndex = 0
+        if (!preferFunded || d.settled || userPicked || keepPick) return
+        var i = fundedIndex()
+        if (i < 0) return
+        d.settled = true
+        if (i !== currentIndex) currentIndex = i
     }
 
     function nameFor(name, accountId) {
@@ -51,20 +67,22 @@ LogosComboBox {
     }
 
     // Balance by account, read from the same model, for "N available" under an amount.
+    component AccountInfo: QtObject {
+        required property var model
+        readonly property string accountId: model.accountId || ""
+        readonly property string balance: model.balance || ""
+    }
     Instantiator {
         id: rowsInfo
         model: root.model
-        delegate: QtObject {
-            id: rowInfo
-            required property var model
-            readonly property string accountId: rowInfo.model.accountId || ""
-            readonly property string balance: rowInfo.model.balance || ""
-            onBalanceChanged: Qt.callLater(root.autoPick)
+        delegate: AccountInfo {
+            // Only until the pick by balance is made (see autoPick).
+            onBalanceChanged: if (!d.settled) Qt.callLater(root.autoPick)
         }
     }
     function balanceOf(accountId) {
         for (var i = 0; i < rowsInfo.count; ++i) {
-            var o = rowsInfo.objectAt(i)
+            var o = rowsInfo.objectAt(i) as AccountInfo
             if (o && o.accountId === accountId) return o.balance
         }
         return ""

@@ -428,8 +428,10 @@ Item {
                 objectName: "lezSendFrom"
                 Layout.fillWidth: true
                 model: d.fromPrivate ? root.privateAccountModel : root.publicAccountModel
-                // Start on the account that can pay: the first one may hold nothing.
+                // Start on the account that can pay: the first one may hold nothing. Picked once
+                // the balances load, and never moved after the form has a recipient or amount.
                 preferFunded: true
+                keepPick: toField.text.length > 0 || amountField.text.length > 0
                 visible: d.fromFilterCount > 0
             }
 
