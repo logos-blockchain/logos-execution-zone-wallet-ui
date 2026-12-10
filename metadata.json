@@ -10,14 +10,19 @@
   "icon": "src/icons/lez_wallet.png",
   "view": "qml/ExecutionZoneWalletView.qml",
   "dependencies": [{"name": "lez_core", "version": ">=0.8.0"}],
+  "optional_dependencies": [{"name": "blockchain_module", "version": ">=0.4.0"}],
   "lez_networks": {
     "testnet": {
       "sequencer": "https://testnet.lez.logos.co",
-      "channel_id": "0404040404040404040404040404040404040404040404040404040404040404"
+      "channel_id": "0404040404040404040404040404040404040404040404040404040404040404",
+      "indexer": "",
+      "chain_id": "0.3.1"
     },
     "devnet": {
       "sequencer": "http://46.225.45.199:3040",
-      "channel_id": "b1f34baeeef9a9a26be6409babbe00fb4348eda5f6fa8880d159dc8e235e7da9"
+      "channel_id": "b1f34baeeef9a9a26be6409babbe00fb4348eda5f6fa8880d159dc8e235e7da9",
+      "indexer": "http://46.225.45.199:8779",
+      "chain_id": ""
     }
   },
   "provides": [
@@ -25,6 +30,7 @@
   ],
   "uses": [
     {"intent": "blockchain.receive_address", "cardinality": "single"},
+    {"intent": "basecamp.apps.launch"},
     {"intent": "blockchain.bridge", "cardinality": "single"}
   ],
   "nix": {

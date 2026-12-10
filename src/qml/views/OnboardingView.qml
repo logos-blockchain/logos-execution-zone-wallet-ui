@@ -31,6 +31,7 @@ ColumnLayout {
     // "I already have a wallet" with no saved paths: ask for the wallet in lez_core's default
     // folder, offered only when both of its files are there.
     signal defaultPathsWanted()
+    signal exploreRequested()
 
     function unlockFailed(message) { welcomePage.unlockFailed(message) }
     function offerDefaultPaths(config, storage) {
@@ -170,6 +171,7 @@ ColumnLayout {
         storagePath: root.savedStoragePath
         busy: root.unlockBusy
         onUnlockRequested: (password) => root.unlockWallet(password)
+        onExploreRequested: root.exploreRequested()
         onSetupRequested: {
             root.createError = ""
             root.openError = ""
@@ -342,11 +344,16 @@ ColumnLayout {
 
         Item { Layout.fillWidth: true }
 
-        // The one thing a disabled button cannot say for itself.
+        // The one thing a disabled button cannot say for itself. It wraps rather than push
+        // the buttons past the window's edge.
         LogosText {
             objectName: "lezOnboardingAdvanceHint"
+            Layout.fillWidth: true
+            Layout.maximumWidth: implicitWidth
             visible: d.advanceHint.length > 0
             text: d.advanceHint
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignRight
             color: Theme.palette.textTertiary
             font.pixelSize: Theme.typography.secondaryText
         }

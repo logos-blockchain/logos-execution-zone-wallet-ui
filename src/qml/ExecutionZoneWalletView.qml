@@ -9,6 +9,8 @@ import Logos.Controls
 import "views"
 import "popups"
 import "Base58.js" as Base58
+import "explorer"
+import "explorer/ExplorerStatus.js" as ExplorerStatus
 
 Rectangle {
     id: root
@@ -130,6 +132,10 @@ Rectangle {
         onNeedsPasswordChanged: if (root.ready) updateStack(isWalletOpen)
 
         property var currentComponent: null
+        // The app itself is on screen: the wallet is open and its recovery phrase, if it was
+        // just made, has been acknowledged. Until then the way in stays full screen.
+        readonly property bool appShown: currentComponent === mainView
+        onAppShownChanged: receiveDeposit.show()
 
         function updateStack(walletOpen) {
             const target = !isStartupResolved ? loadingView
@@ -140,8 +146,10 @@ Rectangle {
             stackView.replace(target)
         }
 
-        // Why the last Save of a deposit channel in Settings didn't go through, "" if it did.
+        // Why the last Save of a deposit channel in Settings didn't go through, "" if it did,
+        // and whether the backend confirmed it.
         property string channelSaveError: ""
+        property bool channelSaved: false
 
         property string noticeMessage: ""
         property int noticeSeverity: LogosNotice.Error
@@ -394,7 +402,7 @@ Rectangle {
         id: deposit
 
         function lookup(accountIdHex, onCommitment, onError) {
-            if (!root.backend) { onError(qsTr("Wallet root.backend unavailable.")); return }
+            if (!root.backend) { onError(qsTr("Wallet backend unavailable.")); return }
             logos.watch(root.backend.getPublicAccountKey(accountIdHex),
                 function (key) {
                     const commitment = String(key || "").trim().toLowerCase()
@@ -461,7 +469,7 @@ Rectangle {
 
         function show() {
             if (expired()) { drop(); return }
-            if (requestId.length === 0 || !root.ready || !d.isWalletOpen || receiveDepositDialog.opened)
+            if (requestId.length === 0 || !root.ready || !d.appShown || receiveDepositDialog.opened)
                 return
             // The wallet is open but its network has no deposit channel: refuse rather than
             // answer without one, and say where to set it.
@@ -565,7 +573,7 @@ Rectangle {
 
         onSaveRequested: (accountId, isPublic, label) => {
             if (!root.backend) {
-                setLabelDialog.reportSaveError(qsTr("Wallet root.backend unavailable."))
+                setLabelDialog.reportSaveError(qsTr("Wallet backend unavailable."))
                 return
             }
             logos.watch(root.backend.addLabel(label, accountId, isPublic),
@@ -602,7 +610,7 @@ Rectangle {
         onDismissed: d.noticeMessage = ""
     }
 
-    // ---- The LEZ app's frame: title, network and wallet chips, tabs -----------
+    // ---- The LEZ app's frame: title, network chip, Wallet / Explorer -------
 
     // createNew()'s failure in words: the backend's error_code, or the sentence it sent.
     function createErrorText(result) {
@@ -624,16 +632,26 @@ Rectangle {
         }
     }
     readonly property string networkKey: root.backend ? root.backend.networkKey : ""
-    // ---- Tabs, by key. Unlocked: the app's tabs; on the way in: the wallet's own screens.
+    // ---- Tabs, by key. Unlocked: the app's six; on the way in: back to the wallet, or Explorer.
     property string currentTab: "wallet"
-    // The header's chips: the network, then the wallet's sync against it. Beside the title,
-    // or under the subtitle when the window is too narrow for them.
+    // The header's chips: the network, then the wallet and the Explorer, which sync
+    // separately (the wallet against the network, the Explorer through the local Blockchain
+    // node). Beside the title, or under the subtitle when the window is too narrow for all three.
     readonly property bool narrow: width < 760
+    readonly property var explorerStatus: root.backend && root.backend.explorerSyncStatus
+                                          ? root.backend.explorerSyncStatus : ({})
+    readonly property int explorerSource: root.backend ? root.backend.explorerSource : 0
+    // The network the Explorer reads (the open wallet's, else the last one used), in words.
+    readonly property string explorerNetworkName: root.networkNameOf(root.backend ? root.backend.explorerNetworkKey : "")
+    // The Explorer's status in words, for the chip and the Explorer's own status bar alike.
+    readonly property var explorerWords: ExplorerStatus.describe(root.explorerStatus, root.explorerSource,
+                                                                 root.backend ? root.backend.explorerChainHeight : 0,
+                                                                 root.explorerNetworkName)
 
     component NetworkChip: LogosBadge {
         readonly property string name: root.networkNameOf(root.networkKey)
         Layout.alignment: Qt.AlignVCenter
-        visible: d.isWalletOpen && name.length > 0
+        visible: d.appShown && name.length > 0
         text: name
         color: Theme.palette.accentOrange
         HoverHandler { id: networkChipHover; cursorShape: Qt.PointingHandCursor }
@@ -682,7 +700,7 @@ Rectangle {
         readonly property int percent: root.backend && root.backend.currentBlockHeight > 0
             ? Math.min(99, Math.floor(100 * root.backend.lastSyncedBlock / root.backend.currentBlockHeight)) : 0
         Layout.alignment: Qt.AlignVCenter
-        visible: d.isWalletOpen
+        visible: d.appShown
         text: qsTr("Wallet") + " · " + (problem ? qsTr("Not syncing")
                                         : root.walletProving ? qsTr("Proving…")
                                         : syncing ? qsTr("Syncing %1%").arg(percent) : qsTr("Synced"))
@@ -701,32 +719,192 @@ Rectangle {
         }
     }
 
-    // The chips in a row beside the title, or wrapping under it on a narrow window.
+    component ExplorerChip: LogosBadge {
+        id: explorerChip
+        readonly property var words: root.explorerWords
+        Layout.alignment: Qt.AlignVCenter
+        text: qsTr("Explorer") + " · " + explorerChip.words.chip
+        color: explorerChip.words.tone === "error" ? Theme.palette.error
+             : explorerChip.words.tone === "ok" ? Theme.palette.success : Theme.palette.warning
+        HoverHandler { id: explorerChipHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler {
+            onTapped: {
+                if (explorerChip.words.nodeOffline) {
+                    nodeOfflineDialog.open()
+                } else {
+                    root.currentTab = "explorer"
+                }
+            }
+        }
+        LogosToolTip {
+            visible: explorerChipHover.hovered
+            delay: 400
+            placement: LogosToolTip.Bottom
+            text: explorerChip.words.nodeOffline ? qsTr("The Blockchain node isn't answering. Click for help.")
+                : root.explorerNetworkName.length > 0
+                  ? qsTr("The Explorer reads %1 from %2.").arg(root.explorerNetworkName).arg(ExplorerStatus.sourceText(root.explorerSource))
+                  : qsTr("The Explorer is waiting for the wallet's network.")
+        }
+    }
+
+    // The three chips in a row beside the title, or wrapping under it on a narrow window.
     component StatusChips: RowLayout {
         property string tag: ""
         spacing: Theme.spacing.small
         NetworkChip { objectName: "lezNetworkChip" + parent.tag }
         WalletChip { objectName: "lezWalletChip" + parent.tag }
+        ExplorerChip { objectName: "lezExplorerChip" + parent.tag }
     }
     component StatusChipsFlow: Flow {
         property string tag: ""
         spacing: Theme.spacing.small
         NetworkChip { objectName: "lezNetworkChip" + parent.tag }
         WalletChip { objectName: "lezWalletChip" + parent.tag }
+        ExplorerChip { objectName: "lezExplorerChip" + parent.tag }
+    }
+
+    // ---- The Explorer's calls ----------------------------------------------
+    // The Explorer tab (ExplorerView) and its block in Settings take data and send signals;
+    // every backend call and intent they need is made here, and the answers go back as data:
+    //   page:          the shown Explorer page's data, { key, loaded, value, txs, txsLoaded },
+    //                  for the page ExplorerView last asked for (pageDataWanted)
+    //   settingsReply: how the last Settings save or cache delete went,
+    //                  { text, isError, savedJson }
+    // Nothing waits on the backend: a read is a void call, and its answer arrives as a signal
+    // (Connections below), filed by the key it was asked with.
+    QtObject {
+        id: explorerStore
+
+        property var page: ({})
+        property var settingsReply: ({})
+        // The page asked for last ({ key, type, param }), asked again when the source changes.
+        property var asked: null
+        // Each page request is numbered: an answer to an earlier request for the same page
+        // (asked again while the first was out) is not filed over a later one.
+        property int requests: 0
+        // The JSON a save sent, for the form once it is saved.
+        property string savingJson: ""
+
+        // An answer counts only for the request still waited for.
+        function put(requestKey, fields) {
+            if (explorerStore.page.requestKey === requestKey)
+                explorerStore.page = Object.assign({}, explorerStore.page, fields)
+        }
+
+        function load(page, quietly) {
+            if (!root.backend || !page)
+                return
+            explorerStore.asked = page
+            const requestKey = page.key + "#" + (++explorerStore.requests)
+            // Asked again for the page shown: keep what it shows until the answer comes.
+            if (!quietly || explorerStore.page.key !== page.key)
+                explorerStore.page = { key: page.key, requestKey: requestKey, loaded: false, value: ({}), txs: [], txsLoaded: false }
+            else
+                explorerStore.page = Object.assign({}, explorerStore.page, { requestKey: requestKey })
+            root.backend.explorerLoadPage(requestKey, page.type, String(page.param))
+        }
+
+        // explorerPageLoaded: part "value" (the page's map) or "txs" (an account's transactions).
+        function pageLoaded(requestKey, part, value) {
+            if (part === "txs")
+                explorerStore.put(requestKey, { txsLoaded: true, txs: value || [] })
+            else
+                explorerStore.put(requestKey, { loaded: true, value: value || ({}) })
+        }
+
+        // The view numbers its searches and keeps only the answer to its latest.
+        function search(ticket, query) {
+            if (root.backend)
+                root.backend.explorerSearch(ticket, query)
+        }
+
+        function loadMore() {
+            if (root.backend)
+                root.backend.explorerLoadMoreBlocks()  // void slot: the blocks arrive in the PROP
+        }
+
+        // Raise whoever can manage the node.
+        function launchBlockchainApp() {
+            if (typeof logos === "undefined" || typeof logos.request !== "function")
+                return
+            // Declared under `uses` in metadata.json: Basecamp refuses an undeclared intent
+            // (not_declared) and the button then does nothing.
+            logos.request("basecamp.apps.launch", { app: "blockchain_ui" }, function (res) {
+                console.log("[lez] basecamp.apps.launch blockchain_ui:", JSON.stringify(res))
+            })
+        }
+
+        function reply(text, isError, savedJson) {
+            explorerStore.settingsReply = { text: text, isError: isError, savedJson: savedJson || "" }
+        }
+
+        function saveSettings(json) {
+            if (!root.backend)
+                return
+            explorerStore.savingJson = json
+            explorerStore.reply(qsTr("Saving…"), false)
+            root.backend.explorerApplyConfigJson(json)
+        }
+
+        function resetCache() {
+            if (!root.backend)
+                return
+            explorerStore.reply(qsTr("Deleting cache…"), false)
+            root.backend.explorerResetSequencerCache()
+        }
+
+        // explorerSettingsAnswered, in words; a config that was written goes back to the form.
+        function settingsAnswered(action, code, detail) {
+            const r = ExplorerStatus.settingsReplyText(action, code, detail)
+            const written = action === "save" && (code === "started" || code === "saved" || code === "start_failed")
+            explorerStore.reply(r.text, r.isError, written ? explorerStore.savingJson : "")
+        }
+    }
+    // The source changed (another network, or a channel set): the page shown is asked for again,
+    // from the new source. The backend drops answers from the old one.
+    readonly property string explorerSourceKey: root.backend
+        ? root.backend.explorerNetworkKey + "|" + root.backend.explorerSource + "|" + root.backend.explorerChannelId : ""
+    onExplorerSourceKeyChanged: if (explorerStore.asked) explorerStore.load(explorerStore.asked, false)
+    Connections {
+        target: root.backend
+        ignoreUnknownSignals: true
+        function onExplorerPageLoaded(key, part, value) { explorerStore.pageLoaded(key, part, value) }
+        function onExplorerSearchAnswered(ticket, query, results) {
+            const view = explorerLoader.item as ExplorerView
+            if (view)
+                view.searchAnswered(ticket, query, results)
+        }
+        function onExplorerSettingsAnswered(action, code, detail) { explorerStore.settingsAnswered(action, code, detail) }
+    }
+
+    NodeOfflineDialog {
+        id: nodeOfflineDialog
+        nodeUrl: root.explorerStatus.nodeUrl || ""
+        onOpenBlockchainAppRequested: explorerStore.launchBlockchainApp()
     }
 
     signal tabReselected(string key)
-    readonly property var tabKeys: d.isWalletOpen
-        ? ["balance", "send", "bridge", "settings"]
-        : ["wallet"]
+    readonly property var tabKeys: d.appShown
+        ? ["balance", "send", "bridge", "explorer", "settings"]
+        : ["wallet", "explorer"]
     readonly property var tabTitles: ({ balance: qsTr("Accounts"), send: qsTr("Send"), bridge: qsTr("Bridge"),
+                                        explorer: qsTr("Explorer"),
                                         settings: qsTr("Settings"), wallet: qsTr("Wallet") })
     // A tab that isn't on the bar any more (the wallet opened or closed) falls back to the first.
     onTabKeysChanged: if (tabKeys.indexOf(currentTab) < 0) currentTab = tabKeys[0]
+    onCurrentTabChanged: if (currentTab === "explorer") explorerLoader.active = true
 
-    // The frame belongs to the app, not to the way in: the welcome, unlock and setup screens
-    // stay full screen.
-    readonly property bool frameShown: d.isWalletOpen
+    // The Explorer, at a page: it loads on its first visit.
+    function showInExplorer(open) {
+        root.currentTab = "explorer"
+        explorerLoader.active = true
+        Qt.callLater(function () { if (explorerLoader.item) open(explorerLoader.item) })
+    }
+
+    // The frame belongs to the app, not to the way in: the welcome, unlock and setup screens,
+    // and the recovery phrase of a wallet just made, stay full screen (their card offers the
+    // Explorer instead).
+    readonly property bool frameShown: d.appShown || currentTab === "explorer"
 
     ColumnLayout {
         id: frameHeader
@@ -760,14 +938,15 @@ Rectangle {
                         objectName: "lezAppHelp"
                         title: qsTr("LEZ")
                         Accessible.name: qsTr("Help: LEZ")
-                        text: qsTr("Your wallet on the Logos Execution Zone. "
+                        text: qsTr("Your wallet on the Logos Execution Zone and an explorer for it. "
                                    + "Public accounts are visible on chain; private ones are known only "
-                                   + "to you, and transfers between them are proved on this computer.")
+                                   + "to you, and transfers between them are proved on this computer. "
+                                   + "The Explorer needs no wallet: it reads the chain from your node.")
                     }
                 }
                 LogosText {
                     objectName: "lezAppSubtitle"
-                    text: qsTr("Your LEZ accounts and transfers.")
+                    text: qsTr("Your LEZ accounts, transfers and the chain.")
                     color: Theme.palette.textSecondary
                     font.pixelSize: Theme.typography.secondaryText
                 }
@@ -815,6 +994,32 @@ Rectangle {
         }
     }
 
+    // The Explorer tab: works with no wallet open; loaded on its first visit.
+    Loader {
+        id: explorerLoader
+        objectName: "lezExplorerLoader"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: frameHeader.bottom
+        anchors.bottom: parent.bottom
+        visible: root.currentTab === "explorer"
+        active: false
+        sourceComponent: ExplorerView {
+            recentBlocks: root.backend ? root.backend.explorerRecentBlocks : []
+            chainHeight: root.backend ? root.backend.explorerChainHeight : 0
+            connectionStatus: root.explorerWords.readable ? "Connected" : ""
+            status: root.explorerWords
+            sourceLine: root.explorerNetworkName.length > 0
+                        ? root.explorerNetworkName + " · " + ExplorerStatus.sourceText(root.explorerSource)
+                        : ExplorerStatus.sourceText(root.explorerSource)
+            pageData: explorerStore.page
+            onPageDataWanted: (page, quietly) => explorerStore.load(page, quietly)
+            onSearchRequested: (ticket, query) => explorerStore.search(ticket, query)
+            onLoadMoreRequested: explorerStore.loadMore()
+            onOpenBlockchainAppRequested: explorerStore.launchBlockchainApp()
+        }
+    }
+
     StackView {
         id: stackView
         anchors.left: parent.left
@@ -822,6 +1027,7 @@ Rectangle {
         anchors.top: root.frameShown ? frameHeader.bottom : parent.top
         anchors.topMargin: root.frameShown ? Theme.spacing.small : 0
         anchors.bottom: parent.bottom
+        visible: root.currentTab !== "explorer"
 
         Component {
             id: loadingView
@@ -858,6 +1064,7 @@ Rectangle {
                         }
                     )
                 }
+                onExploreRequested: root.showInExplorer(function (ex) { ex.goHome() })
                 onDefaultPathsWanted: {
                     if (!root.backend) return
                     logos.watch(root.backend.defaultWalletFiles(),
@@ -945,14 +1152,19 @@ Rectangle {
                     target: root
                     function onTabReselected(key) { if (key === "balance") appView.openAccountId = "" }
                 }
+                onViewTxInExplorerRequested: (txHash) => root.showInExplorer(function (ex) { ex.navigateTx(txHash) })
+                onViewAccountInExplorerRequested: (id) => root.showInExplorer(function (ex) { ex.navigateAccount(id) })
                 sequencerAddr: root.backend ? root.backend.sequencerAddr : ""
                 channelId: root.backend ? root.backend.depositChannelId : ""
                 channelSaveError: d.channelSaveError
+                channelSaved: d.channelSaved
                 onDepositChannelSaveRequested: (channelIdHex) => {
                     if (!root.backend) return
                     d.channelSaveError = ""
+                    d.channelSaved = false
                     logos.watch(root.backend.setDepositChannel(channelIdHex),
                         function (code) {
+                            d.channelSaved = code === ""
                             d.channelSaveError = code === "" ? ""
                                 : code === "bad_channel" ? qsTr("A channel ID is 64 hex characters.")
                                 : code === "preset" ? qsTr("This network's channel comes with the app.")
@@ -961,6 +1173,13 @@ Rectangle {
                         function (error) { d.channelSaveError = qsTr("Error: %1").arg(error) })
                 }
                 accountInfo: accountInfoStore.entries
+                explorerIndexerUrl: root.backend ? root.backend.explorerIndexerUrl : ""
+                explorerChannelId: root.backend ? root.backend.explorerChannelId : ""
+                explorerConfigText: root.backend ? root.backend.explorerConfigText : ""
+                explorerDefaultConfig: root.backend ? root.backend.explorerDefaultConfig : ""
+                explorerSettingsReply: explorerStore.settingsReply
+                onExplorerSaveRequested: (json) => explorerStore.saveSettings(json)
+                onExplorerResetCacheRequested: explorerStore.resetCache()
                 bridgeInNote: bridgeIn.note
                 bridgeInNoteIsError: bridgeIn.noteIsError
                 onAccountInfoWanted: (accountIdHex) => accountInfoStore.want(accountIdHex)

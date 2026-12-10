@@ -11,6 +11,9 @@
     logos-module-builder.url = "github:logos-co/logos-module-builder";
     nix-bundle-lgx.url = "github:logos-co/nix-bundle-lgx";
     lez_core.url = "github:logos-blockchain/logos-execution-zone-module?ref=main";
+    # Optional: only its contract is read, for the typed client the Explorer's node check uses.
+    blockchain_module.url = "github:logos-blockchain/logos-blockchain-module?ref=0.4.0";
+    blockchain_module.inputs.logos-module-builder.follows = "logos-module-builder";
   };
 
   outputs = inputs@{ logos-module-builder, ... }:

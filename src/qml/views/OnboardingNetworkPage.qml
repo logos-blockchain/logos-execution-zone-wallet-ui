@@ -36,9 +36,8 @@ ColumnLayout {
     readonly property string depositChannelId: channelValid ? channelText.toLowerCase() : ""
     readonly property bool valid: sequencerUrl.length > 0 && channelValid
 
-    readonly property string hint: sequencerUrl.length === 0 ? qsTr("Enter a sequencer URL to continue")
-                                 : !channelValid ? qsTr("The deposit channel is 64 hex characters, or leave it empty")
-                                 : ""
+    // A bad channel needs no footer hint: its field says what is wrong.
+    readonly property string hint: sequencerUrl.length === 0 ? qsTr("Enter a sequencer URL to continue") : ""
 
     spacing: Theme.spacing.medium
 
