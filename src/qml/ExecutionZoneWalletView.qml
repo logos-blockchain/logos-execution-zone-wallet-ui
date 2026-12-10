@@ -132,6 +132,10 @@ Rectangle {
         onNeedsPasswordChanged: if (root.ready) updateStack(isWalletOpen)
 
         property var currentComponent: null
+        // The app itself is on screen: the wallet is open and its recovery phrase, if it was
+        // just made, has been acknowledged. Until then the way in stays full screen.
+        readonly property bool appShown: currentComponent === mainView
+        onAppShownChanged: receiveDeposit.show()
 
         function updateStack(walletOpen) {
             const target = !isStartupResolved ? loadingView
@@ -463,7 +467,7 @@ Rectangle {
 
         function show() {
             if (expired()) { drop(); return }
-            if (requestId.length === 0 || !root.ready || !d.isWalletOpen || receiveDepositDialog.opened)
+            if (requestId.length === 0 || !root.ready || !d.appShown || receiveDepositDialog.opened)
                 return
             // The wallet is open but its network has no deposit channel: refuse rather than
             // answer without one, and say where to set it.
@@ -645,7 +649,7 @@ Rectangle {
     component NetworkChip: LogosBadge {
         readonly property string name: root.networkNameOf(root.networkKey)
         Layout.alignment: Qt.AlignVCenter
-        visible: d.isWalletOpen && name.length > 0
+        visible: d.appShown && name.length > 0
         text: name
         color: Theme.palette.accentOrange
         HoverHandler { id: networkChipHover; cursorShape: Qt.PointingHandCursor }
@@ -694,7 +698,7 @@ Rectangle {
         readonly property int percent: root.backend && root.backend.currentBlockHeight > 0
             ? Math.min(99, Math.floor(100 * root.backend.lastSyncedBlock / root.backend.currentBlockHeight)) : 0
         Layout.alignment: Qt.AlignVCenter
-        visible: d.isWalletOpen
+        visible: d.appShown
         text: qsTr("Wallet") + " · " + (problem ? qsTr("Not syncing")
                                         : root.walletProving ? qsTr("Proving…")
                                         : syncing ? qsTr("Syncing %1%").arg(percent) : qsTr("Synced"))
@@ -878,7 +882,7 @@ Rectangle {
     }
 
     signal tabReselected(string key)
-    readonly property var tabKeys: d.isWalletOpen
+    readonly property var tabKeys: d.appShown
         ? ["balance", "send", "bridge", "explorer", "settings"]
         : ["wallet", "explorer"]
     readonly property var tabTitles: ({ balance: qsTr("Accounts"), send: qsTr("Send"), bridge: qsTr("Bridge"),
@@ -895,9 +899,10 @@ Rectangle {
         Qt.callLater(function () { if (explorerLoader.item) open(explorerLoader.item) })
     }
 
-    // The frame belongs to the app, not to the way in: the welcome, unlock and setup screens
-    // stay full screen (their card offers the Explorer instead).
-    readonly property bool frameShown: d.isWalletOpen || currentTab === "explorer"
+    // The frame belongs to the app, not to the way in: the welcome, unlock and setup screens,
+    // and the recovery phrase of a wallet just made, stay full screen (their card offers the
+    // Explorer instead).
+    readonly property bool frameShown: d.appShown || currentTab === "explorer"
 
     ColumnLayout {
         id: frameHeader
