@@ -344,11 +344,16 @@ ColumnLayout {
 
         Item { Layout.fillWidth: true }
 
-        // The one thing a disabled button cannot say for itself.
+        // The one thing a disabled button cannot say for itself. It wraps rather than push
+        // the buttons past the window's edge.
         LogosText {
             objectName: "lezOnboardingAdvanceHint"
+            Layout.fillWidth: true
+            Layout.maximumWidth: implicitWidth
             visible: d.advanceHint.length > 0
             text: d.advanceHint
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignRight
             color: Theme.palette.textTertiary
             font.pixelSize: Theme.typography.secondaryText
         }
