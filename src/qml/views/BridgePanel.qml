@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -7,63 +9,95 @@ import Logos.Controls
 
 import "../controls"
 
-// Both directions between LEZ and the Logos Blockchain (L1): a withdrawal is made here; a deposit
-// is made in a Logos Blockchain wallet, so that side shows what the deposit needs.
+// Bridge: the two directions between LEZ and the Logos Blockchain (L1), picked like Send's
+// transfer types. LEZ → L1 is made here; L1 → LEZ is made in the Blockchain app, which that
+// side opens (blockchain.bridge) with the account picked here.
 ColumnLayout {
     id: root
 
+    spacing: Theme.spacing.medium
+
     // --- Public API: data in ---
     property var publicAccountModel: null
+    property string channelId: ""
+    // Public accounts by account id (hex): { commitment, initialKey, onChain }.
+    property var accountInfo: ({})
+    // How the last L1 → LEZ bridge request went, in words.
+    property string bridgeInNote: ""
+    property bool bridgeInNoteIsError: false
+    property string networkKey: ""
+    property string networkName: ""
     property bool transferPending: false
-
-    property string depositCode: ""
-    property string depositChannelId: ""
-    property bool depositLoading: false
+    // Which direction is open, so a result shows only under the one that sent it.
+    readonly property string formKey: "bridge:" + directionBar.currentIndex
 
     // --- Public API: signals out ---
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
-    signal depositAccountSelected(string accountId)
+    signal accountInfoWanted(string accountIdHex)
+    signal bridgeInRequested(string accountIdHex, string label)
 
-    // Whether the side on screen sends anything from this wallet (only LEZ → L1 does), so the
-    // parent shows send-only controls such as the fee review only then.
-    readonly property bool sendsFromHere: directionBar.currentIndex === 0
-
-    spacing: Theme.spacing.large
+    QtObject {
+        id: d
+        readonly property var descriptions: [
+            qsTr("Bridge from a public account to a Logos Blockchain (L1) account."),
+            qsTr("Bridge from the Logos Blockchain (L1) into a public account. It is made "
+                 + "in the Blockchain app, which this opens for you.")
+        ]
+    }
 
     PillTabBar {
         id: directionBar
-        objectName: "bridgeDirection"
+        objectName: "lezBridgeDirection"
         Layout.fillWidth: true
+        spacing: Theme.spacing.small
         currentIndex: 0
-        // Short enough for a phone; the panel under each says what L1 is.
         PillTabButton { text: qsTr("LEZ → L1") }
         PillTabButton { text: qsTr("L1 → LEZ") }
     }
 
-    StackLayout {
+    LogosText {
+        objectName: "lezBridgeDescription"
         Layout.fillWidth: true
-        Layout.fillHeight: true
-        currentIndex: directionBar.currentIndex
-        onCurrentIndexChanged: if (currentIndex === 1) depositLoader.active = true
+        Layout.bottomMargin: Theme.spacing.medium
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        text: d.descriptions[Math.max(0, directionBar.currentIndex)]
+        color: Theme.palette.textSecondary
+        font.pixelSize: Theme.typography.secondaryText
+    }
 
-        WithdrawPanel {
+    // One direction at a time, each as tall as its own content: the page scrolls, not this.
+    WithdrawPanel {
+        Layout.fillWidth: true
+        visible: directionBar.currentIndex === 0
+        publicAccountModel: root.publicAccountModel
+        transferPending: root.transferPending
+        onBridgeWithdrawRequested: (fromId, pk, amount) => root.bridgeWithdrawRequested(fromId, pk, amount)
+    }
+
+    // Made the first time L1 → LEZ is opened, not when the dashboard loads: it asks for the
+    // picked account's key as soon as it exists.
+    Loader {
+        id: depositLoader
+        Layout.fillWidth: true
+        visible: directionBar.currentIndex === 1
+        active: false
+        sourceComponent: DepositPanel {
+            objectName: "lezBridgeDeposit"
             publicAccountModel: root.publicAccountModel
-            transferPending: root.transferPending
-            onBridgeWithdrawRequested: (fromId, bedrockAccountPkHex, amount) => root.bridgeWithdrawRequested(fromId, bedrockAccountPkHex, amount)
+            channelId: root.channelId
+            networkKey: root.networkKey
+            networkName: root.networkName
+            accountInfo: root.accountInfo
+            bridgeNote: root.bridgeInNote
+            bridgeNoteIsError: root.bridgeInNoteIsError
+            onAccountInfoWanted: (accountIdHex) => root.accountInfoWanted(accountIdHex)
+            onBridgeInRequested: (accountIdHex, label) => root.bridgeInRequested(accountIdHex, label)
         }
+    }
 
-        // Created the first time L1 → LEZ is opened, not when the dashboard loads: it looks up
-        // a deposit code as soon as it exists.
-        Loader {
-            id: depositLoader
-            active: false
-            sourceComponent: DepositInfoPanel {
-                publicAccountModel: root.publicAccountModel
-                depositCode: root.depositCode
-                channelId: root.depositChannelId
-                loading: root.depositLoading
-                onDepositAccountSelected: (accountId) => root.depositAccountSelected(accountId)
-            }
-        }
+    Connections {
+        target: directionBar
+        function onCurrentIndexChanged() { if (directionBar.currentIndex === 1) depositLoader.active = true }
     }
 }

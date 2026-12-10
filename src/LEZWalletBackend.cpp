@@ -13,6 +13,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
@@ -23,14 +24,24 @@
 #include "logos_sdk.h"
 
 namespace {
+constexpr int POLL_INTERVAL_MS = 15000;
+// syncProblem's codes (see the .rep).
+constexpr int SYNC_OK = 0;
+constexpr int SYNC_SEQUENCER_UNREACHABLE = 1;
+constexpr int SYNC_STALLED = 2;
+// A balance that didn't load is read again this much later.
+constexpr int BALANCE_RETRY_MS = 3000;
     const char SETTINGS_ORG[] = "Logos";
     const char SETTINGS_APP[] = "ExecutionZoneWalletUI";
     const char CONFIG_PATH_KEY[] = "configPath";
     const char STORAGE_PATH_KEY[] = "storagePath";
     const char LEZ_MODULE[] = "lez_core";
-    // From metadata.json's lez_testnet preset (CMakeLists.txt passes them in).
+    // The presets from metadata.json's lez_networks (CMakeLists.txt passes them in). Devnet is
+    // the developers' pre-release network; users get testnet by default.
     const char TESTNET_URL[] = LEZ_TESTNET_SEQUENCER;
     const char TESTNET_CHANNEL_ID[] = LEZ_TESTNET_CHANNEL_ID;
+    const char DEVNET_URL[] = LEZ_DEVNET_SEQUENCER;
+    const char DEVNET_CHANNEL_ID[] = LEZ_DEVNET_CHANNEL_ID;
     const char LOCALHOST_URL[] = "http://127.0.0.1:3040";
     const int WALLET_FFI_SUCCESS = 0;
     // wallet_ffi_open: the storage did not decrypt (wrong password, or a damaged file).
@@ -118,6 +129,24 @@ namespace {
         return QDir(base).filePath(QStringLiteral("lez_wallet"));
     }
 
+    // Deposit channels the person set, by sequencer (Local, Custom).
+    const char DEPOSIT_CHANNELS_GROUP[] = "depositChannels";
+
+    // A channel id as a deposit names it: 64 hex, lowercase; "" for anything else.
+    QString normalizedChannel(const QString& value) {
+        static const QRegularExpression hex64(QStringLiteral("^[0-9a-fA-F]{64}$"));
+        const QString v = value.trimmed();
+        return hex64.match(v).hasMatch() ? v.toLower() : QString();
+    }
+
+    // A sequencer URL as the presets are compared: trimmed, without trailing slashes.
+    QString bareUrl(QString url) {
+        url = url.trimmed();
+        while (url.endsWith(QLatin1Char('/')))
+            url.chop(1);
+        return url;
+    }
+
     // createNew()'s reply shape (see the .rep): the recovery phrase has to reach
     // the view, so success cannot be signalled by an empty string the way the
     // other slots do.
@@ -128,6 +157,15 @@ namespace {
         return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
     }
     QString createFailed(const QString& error)    { return createResult(false, QStringLiteral("error"), error); }
+    // A failure the view words itself (see the .rep): a code, and the folder it is about.
+    QString createFailedCode(const QString& code, const QString& folder = QString()) {
+        QJsonObject obj;
+        obj[QStringLiteral("success")] = false;
+        obj[QStringLiteral("error_code")] = code;
+        if (!folder.isEmpty())
+            obj[QStringLiteral("folder")] = folder;
+        return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    }
     QString createSucceeded(const QString& words) { return createResult(true, QStringLiteral("mnemonic"), words); }
 }
 
@@ -149,8 +187,11 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     setLastSyncedBlock(0);
     setCurrentBlockHeight(0);
     setTestnetUrl(QString::fromLatin1(TESTNET_URL));
+    setNetworkKey(QString());
     setDepositChannelId(QString());
     setLocalhostUrl(QString::fromLatin1(LOCALHOST_URL));
+    setDevnetUrl(QString::fromLatin1(DEVNET_URL));
+    setSyncProblem(SYNC_OK);
 
     // Load persisted config/storage paths.
     QSettings s(SETTINGS_ORG, SETTINGS_APP);
@@ -163,9 +204,17 @@ LEZWalletBackend::LEZWalletBackend(LogosAPI* logosAPI, QObject* parent)
     setIsStartupResolved(false);
     QTimer::singleShot(0, this, [this]() { resolveStartup(0); });
 
-    // Save wallet when app quits; host may not call destructors so this is best-effort.
+    // On quit: stop polling first, so no tick runs against a lez_core that is shutting down
+    // (and holds the window behind the IPC timeout), then save. The host may not call
+    // destructors, so this is best-effort.
     connect(qApp, &QCoreApplication::aboutToQuit, this,
-            [this]() { saveWallet(); }, Qt::DirectConnection);
+            [this]() {
+                if (m_pollTimer)
+                    m_pollTimer->stop();
+                if (m_balanceRetry)
+                    m_balanceRetry->stop();
+                saveWallet();
+            }, Qt::DirectConnection);
 }
 
 LEZWalletBackend::~LEZWalletBackend()
@@ -281,6 +330,15 @@ void LEZWalletBackend::finishOpeningWallet()
 {
     setNeedsPassword(false);
     setIsWalletOpen(true);
+    if (!m_pollTimer) {
+        m_pollTimer = new QTimer(this);
+        m_pollTimer->setInterval(POLL_INTERVAL_MS);
+        connect(m_pollTimer, &QTimer::timeout, this, [this]() {
+            if (isWalletOpen() && !m_syncing)
+                refreshBalances();
+        });
+    }
+    m_pollTimer->start();
     QTimer::singleShot(0, this, [this]() {
         m_accountModel->replaceFromVariantList(buildEnrichedAccountList());
         fetchAndUpdateBlockHeights();
@@ -336,12 +394,16 @@ void LEZWalletBackend::syncNextChunk()
     if (static_cast<quint64>(lastVal) <= synced) {
         qWarning() << "LEZWalletBackend: sync made no progress at block" << synced
                    << "(target" << m_syncTarget << "), stopping.";
+        // lez_core logs the cause (often a parse error: a sequencer on another LEZ version)
+        // but returns no text; the view says what the person can check.
+        setSyncProblem(SYNC_STALLED);
         m_syncing = false;
         updateBalances();
         return;
     }
 
     setLastSyncedBlock(lastVal);
+    setSyncProblem(SYNC_OK);
     QTimer::singleShot(0, this, &LEZWalletBackend::syncNextChunk);
 }
 
@@ -359,10 +421,22 @@ void LEZWalletBackend::updateBalances()
         else
             anyFailed = true;
     }
-    if (anyFailed)
-        QTimer::singleShot(3000, this, &LEZWalletBackend::updateBalances);
-    else
-        saveWallet();
+    // A failed read is tried again in 3 s, by one timer: the 15 s poll calls this too, so a
+    // retry per call would start a new endless chain on every tick while the sequencer is
+    // down. Restarting the one timer keeps a single retry pending.
+    if (anyFailed) {
+        if (!m_balanceRetry) {
+            m_balanceRetry = new QTimer(this);
+            m_balanceRetry->setSingleShot(true);
+            m_balanceRetry->setInterval(BALANCE_RETRY_MS);
+            connect(m_balanceRetry, &QTimer::timeout, this, &LEZWalletBackend::updateBalances);
+        }
+        m_balanceRetry->start();
+        return;
+    }
+    if (m_balanceRetry)
+        m_balanceRetry->stop();
+    saveWallet();
 }
 
 void LEZWalletBackend::fetchAndUpdateBlockHeights()
@@ -373,6 +447,11 @@ void LEZWalletBackend::fetchAndUpdateBlockHeights()
         setLastSyncedBlock(lastVal);
     if (currentBlockHeight() != currentVal)
         setCurrentBlockHeight(currentVal);
+    // Height 0 from an open wallet: the sequencer didn't answer.
+    if (isWalletOpen() && currentVal <= 0)
+        setSyncProblem(SYNC_SEQUENCER_UNREACHABLE);
+    else if (currentVal > 0 && syncProblem() == SYNC_SEQUENCER_UNREACHABLE)
+        setSyncProblem(SYNC_OK);
 }
 
 
@@ -382,19 +461,64 @@ void LEZWalletBackend::refreshSequencerAddr()
     if (sequencerAddr() != addr)
         setSequencerAddr(addr);
 
-    // The deposit channel is known only for the testnet preset this release ships. For localhost
-    // or any other sequencer it isn't guessed: "" means unknown, and a deposit answer leaves it out.
-    const auto bare = [](QString url) {
-        url = url.trimmed();
-        while (url.endsWith(QLatin1Char('/')))
-            url.chop(1);
-        return url;
-    };
-    const QString channel = bare(addr) == bare(QString::fromLatin1(TESTNET_URL))
-                                ? QString::fromLatin1(TESTNET_CHANNEL_ID)
-                                : QString();
+    // The network is the preset whose sequencer this is; the deposit channel is that preset's.
+    // Any other sequencer's channel isn't guessed: "" means unknown.
+    const QString a = bareUrl(addr);
+    QString key;
+    QString channel;
+    if (a.isEmpty()) {
+        key = QString();
+    } else if (a == bareUrl(QString::fromLatin1(TESTNET_URL))) {
+        key = QStringLiteral("testnet");
+        channel = QString::fromLatin1(TESTNET_CHANNEL_ID);
+    } else if (a == bareUrl(QString::fromLatin1(DEVNET_URL))) {
+        key = QStringLiteral("devnet");
+        channel = QString::fromLatin1(DEVNET_CHANNEL_ID);
+    } else {
+        // Not a preset: the channel the person set for this sequencer, if any.
+        key = a == bareUrl(QString::fromLatin1(LOCALHOST_URL)) ? QStringLiteral("local")
+                                                               : QStringLiteral("custom");
+        channel = savedDepositChannel(a);
+    }
+    if (networkKey() != key)
+        setNetworkKey(key);
     if (depositChannelId() != channel)
         setDepositChannelId(channel);
+}
+
+QString LEZWalletBackend::savedDepositChannel(const QString& sequencerAddr) const
+{
+    QSettings s(SETTINGS_ORG, SETTINGS_APP);
+    s.beginGroup(QLatin1String(DEPOSIT_CHANNELS_GROUP));
+    return normalizedChannel(
+        s.value(QString::fromLatin1(QUrl::toPercentEncoding(bareUrl(sequencerAddr)))).toString());
+}
+
+void LEZWalletBackend::saveDepositChannel(const QString& sequencerAddr, const QString& channelIdHex)
+{
+    QSettings s(SETTINGS_ORG, SETTINGS_APP);
+    s.beginGroup(QLatin1String(DEPOSIT_CHANNELS_GROUP));
+    const QString key = QString::fromLatin1(QUrl::toPercentEncoding(bareUrl(sequencerAddr)));
+    if (channelIdHex.isEmpty())
+        s.remove(key);
+    else
+        s.setValue(key, channelIdHex);
+}
+
+QString LEZWalletBackend::setDepositChannel(QString channelIdHex)
+{
+    const QString addr = m_logos->lez_core.get_sequencer_addr();
+    if (addr.isEmpty())
+        return QStringLiteral("no_wallet");
+    refreshSequencerAddr();
+    if (networkKey() == QLatin1String("testnet") || networkKey() == QLatin1String("devnet"))
+        return QStringLiteral("preset");
+    const QString channel = normalizedChannel(channelIdHex);
+    if (channel.isEmpty() && !channelIdHex.trimmed().isEmpty())
+        return QStringLiteral("bad_channel");
+    saveDepositChannel(addr, channel);
+    refreshSequencerAddr();
+    return QString();
 }
 
 QString LEZWalletBackend::createAccountPublic()
@@ -421,6 +545,15 @@ QString LEZWalletBackend::getBalance(QString accountIdHex, bool isPublic)
 QString LEZWalletBackend::getPublicAccountKey(QString accountIdHex)
 {
     return m_logos->lez_core.get_public_account_initial_key(accountIdHex);
+}
+
+QString LEZWalletBackend::publicAccountOnChain(QString accountIdHex)
+{
+    // get_account_public asks the sequencer for the account: JSON when the chain has it. It
+    // can't say "no": lez_core 0.8.0 maps both AccountNotFound and NetworkError to "", so an
+    // empty answer may only mean the sequencer is unreachable.
+    const QString json = m_logos->lez_core.get_account_public(accountIdHex).trimmed();
+    return json.startsWith(QLatin1Char('{')) ? QStringLiteral("yes") : QStringLiteral("unknown");
 }
 
 QString LEZWalletBackend::getPrivateAccountKeys(QString accountIdHex)
@@ -548,11 +681,29 @@ void LEZWalletBackend::applySequencerAddrToConfig(const QString& configPath, con
         file.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
 }
 
-QString LEZWalletBackend::createNew(QString password, QString sequencerAddr)
+QString LEZWalletBackend::createNew(QString password, QString sequencerAddr, QString depositChannelId)
 {
-    const QString walletDir = defaultWalletDir();
-    if (walletDir.isEmpty())
+    // Checked before anything is written: a channel that isn't 64 hex is refused, not dropped.
+    const QString channel = normalizedChannel(depositChannelId);
+    if (channel.isEmpty() && !depositChannelId.trimmed().isEmpty())
+        return createFailedCode(QStringLiteral("bad_channel"));
+
+    const QString defaultDir = defaultWalletDir();
+    if (defaultDir.isEmpty())
         return createFailed(tr("Could not reach the wallet module. Please try again."));
+
+    // A second wallet (another network, say) goes next to the first, in wallet-2,
+    // wallet-3, ...: never over an existing one. The first stays where it is, and
+    // "I already have a wallet" still finds it in the default folder.
+    QString walletDir = defaultDir;
+    for (int n = 2; QFile::exists(QDir(walletDir).filePath(QStringLiteral("storage.json"))); ++n) {
+        if (n > 99)
+            return createFailedCode(QStringLiteral("too_many_wallets"), defaultDir);
+        walletDir = defaultDir + QStringLiteral("-%1").arg(n);
+    }
+    if (walletDir != defaultDir)
+        qInfo() << "LEZWalletBackend: a wallet already exists at" << defaultDir
+                << "-- creating the new one at" << walletDir;
 
     const QString localConfigPath = QDir(walletDir).filePath(QStringLiteral("config.json"));
     const QString localStoragePath = QDir(walletDir).filePath(QStringLiteral("storage.json"));
@@ -595,6 +746,11 @@ QString LEZWalletBackend::createNew(QString password, QString sequencerAddr)
 
     persistConfigPath(localConfigPath);
     persistStoragePath(localStoragePath);
+    // Only for a sequencer that isn't a preset: a preset's channel ships with the release.
+    const QString b = bareUrl(sequencerAddr);
+    if (!channel.isEmpty() && b != bareUrl(QString::fromLatin1(TESTNET_URL))
+        && b != bareUrl(QString::fromLatin1(DEVNET_URL)))
+        saveDepositChannel(sequencerAddr, channel);
     finishOpeningWallet();
     return createSucceeded(mnemonic);
 }

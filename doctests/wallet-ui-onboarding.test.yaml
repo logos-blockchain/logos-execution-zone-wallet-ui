@@ -286,13 +286,15 @@ sections:
               action: wait_for
               texts:
                 - "Select your network"
-                - "Your wallet submits transactions through a sequencer. Pick one of the presets, or enter your own."
+                - "Your wallet submits transactions through a sequencer."
+                - "Testnet"
+                - "Recommended"
               timeout: 15000
               text: |
                 Its own step because the answer is written into the wallet's
                 config at creation — after this it is not a preference any more.
-                The field is pre-filled with the testnet preset, so the step is
-                already satisfied.
+                Each network is a card; Testnet is picked for you, so the step
+                is already satisfied. A URL field appears only for Custom.
               screenshot: "onboarding-network-step.png"
 
             - name: "…and it is the step actually showing"

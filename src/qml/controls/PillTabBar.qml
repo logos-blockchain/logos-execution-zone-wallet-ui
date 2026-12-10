@@ -3,6 +3,8 @@ import QtQuick
 import Logos.Theme
 import Logos.Controls
 
+// TODO: replace with the design system's LogosSegmentedControl once a Basecamp release ships it.
+//
 // LogosTabBar customized into a segmented, pill-shaped bar for the *secondary*
 // tab row of a panel.
 //
@@ -60,7 +62,7 @@ LogosTabBar {
             anchors.fill: parent
             radius: Theme.spacing.radiusPill
             color: root.containerColor
-            border.width: 1
+            border.width: Theme.size.borderWidth
             border.color: root.trackColor
         }
 

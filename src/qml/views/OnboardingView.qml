@@ -10,6 +10,7 @@ import Logos.Controls
 ColumnLayout {
     id: root
 
+    property string devnetUrl: ""
     property string testnetUrl: ""
     property string localhostUrl: ""
     property string createError: ""
@@ -22,7 +23,8 @@ ColumnLayout {
     property string savedStoragePath: ""
     property bool unlockBusy: false
 
-    signal createWallet(string password, string sequencerUrl)
+    // depositChannelId: for Local or Custom, the channel the person gave (64 hex), else "".
+    signal createWallet(string password, string sequencerUrl, string depositChannelId)
     signal openWallet(string configPath, string storagePath, string password)
     signal mnemonicAcknowledged()
     signal unlockWallet(string password)
@@ -298,6 +300,7 @@ ColumnLayout {
             OnboardingNetworkPage {
                 id: networkStep
                 objectName: "lezOnboardingNetworkStep"
+                devnetUrl: root.devnetUrl
                 testnetUrl: root.testnetUrl
                 localhostUrl: root.localhostUrl
             }
@@ -307,7 +310,8 @@ ColumnLayout {
                 objectName: "lezOnboardingPasswordStep"
                 errorMessage: d.step === "password" ? root.createError : ""
                 onErrorRaised: (message) => root.createError = message
-                onSubmitted: (password) => root.createWallet(password, networkStep.sequencerUrl)
+                onSubmitted: (password) => root.createWallet(password, networkStep.sequencerUrl,
+                                                              networkStep.depositChannelId)
             }
 
             RecoveryPhrasePage {

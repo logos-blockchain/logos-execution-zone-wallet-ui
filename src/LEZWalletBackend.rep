@@ -1,3 +1,6 @@
+#include <QVariantList>
+#include <QVariantMap>
+
 class LEZWalletBackend
 {
     PROP(bool isWalletOpen READONLY)
@@ -11,10 +14,20 @@ class LEZWalletBackend
     PROP(int currentBlockHeight READONLY)
     PROP(QString sequencerAddr READONLY)
     PROP(QString testnetUrl READONLY)
-    // The channel a deposit into this wallet names: metadata.json's lez_testnet.channel_id while
-    // the wallet uses the testnet sequencer, else "" (unknown: not guessed for other sequencers).
+    // The open wallet's network: "testnet" or "devnet" (a preset from metadata.json's
+    // lez_networks, matched by sequencer), "local", "custom" (any other sequencer), or "" with
+    // no wallet open. Views name it in their own words.
+    PROP(QString networkKey READONLY)
+    // The channel a deposit into this wallet names: the preset's channel_id from metadata.json on
+    // testnet and devnet, else the one the person set for this sequencer, else "" (unknown: not
+    // guessed, and bridging in stays off).
     PROP(QString depositChannelId READONLY)
     PROP(QString localhostUrl READONLY)
+    PROP(QString devnetUrl READONLY)
+    // Why the wallet isn't keeping up with the chain, as a code the view words: 0 none,
+    // 1 the sequencer didn't answer (see sequencerAddr), 2 sync stopped making progress at
+    // lastSyncedBlock (the sequencer's blocks don't read as this LEZ version).
+    PROP(int syncProblem READONLY)
 
     SLOT(QString createAccountPublic())
     SLOT(QString createAccountPrivate())
@@ -22,6 +35,10 @@ class LEZWalletBackend
     SLOT(QString getBalance(QString accountIdHex, bool isPublic))
     SLOT(void refreshBalances())
     SLOT(QString getPublicAccountKey(QString accountIdHex))
+    // Whether the chain already has this public account: "yes" when the sequencer returns it,
+    // else "unknown" (never "no": lez_core 0.8.0 answers "" both when the account isn't on chain
+    // and when the sequencer can't be reached).
+    SLOT(QString publicAccountOnChain(QString accountIdHex))
     SLOT(QString getPrivateAccountKeys(QString accountIdHex))
     SLOT(bool syncToBlock(quint64 blockId))
 
@@ -36,7 +53,13 @@ class LEZWalletBackend
 
     SLOT(QString bridgeWithdraw(QString fromHex, QString bedrockAccountPkHex, QString amountStr, QString feeParamsJson, bool dryRun))
 
-    SLOT(QString createNew(QString password, QString sequencerAddr))
+    // depositChannelId: for a sequencer that isn't a preset, the channel its deposits name (64 hex,
+    // or "" to leave bridging in off); ignored for a preset, which has its own.
+    SLOT(QString createNew(QString password, QString sequencerAddr, QString depositChannelId))
+    // Set the deposit channel for the open wallet's sequencer when it isn't a preset (Local,
+    // Custom): 64 hex, or "" to clear it. "" on success, else "preset" (the network's channel
+    // ships with the release), "bad_channel" (not 64 hex) or "no_wallet".
+    SLOT(QString setDepositChannel(QString channelIdHex))
     SLOT(QString openExisting(QString configPath, QString storagePath, QString password))
     // Open the saved wallet: "" when it opened or when it can't be opened at all (then the
     // saved location is forgotten and a notice says why), else the reason to show on the form.

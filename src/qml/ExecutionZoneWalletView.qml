@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -73,8 +75,8 @@ Rectangle {
             return errorMessage
         }
 
-        // Parse a transfer result JSON string and write to dashboardView.
-        function applyTransferResult(dashboardView, raw) {
+        // Parse a transfer result JSON string and write it to the app view.
+        function applyTransferResult(view, raw) {
             var msg = raw || ""
             var isError = false
             try {
@@ -88,22 +90,44 @@ Rectangle {
             } catch (e) {
                 if (msg.length > 0) isError = true
             }
-            dashboardView.transferResult = msg
-            dashboardView.transferResultIsError = isError
-            dashboardView.transferTxHash = (obj && obj.tx_hash) ? obj.tx_hash : ""
+            view.transferResult = msg
+            view.transferResultIsError = isError
+            view.transferTxHash = (obj && obj.tx_hash) ? obj.tx_hash : ""
         }
     }
 
     QtObject {
         id: d
-        readonly property bool isWalletOpen: backend && backend.isWalletOpen
+        readonly property bool isWalletOpen: root.backend && root.backend.isWalletOpen
+        // A new account is being made: its New account button says Creating… until the
+        // account shows in its list (a private one takes ~20 s after the call returns), the
+        // call fails, or two minutes pass.
+        property bool creatingPublicAccount: false
+        property bool creatingPrivateAccount: false
+        property int publicCountAtCreate: 0
+        property int privateCountAtCreate: 0
+        // Seconds each create has waited, each its own: starting one doesn't reset the other.
+        property int publicCreateTicks: 0
+        property int privateCreateTicks: 0
+        readonly property int createTimeoutTicks: 120
+        function countOf(model) { return model && model.rowCount ? model.rowCount() : 0 }
+        // lez_core answers "" when it couldn't make the account: that is a failure, not a
+        // success with the account still to come.
+        function createFailed(isPublic, error) {
+            if (isPublic) d.creatingPublicAccount = false
+            else d.creatingPrivateAccount = false
+            console.warn(isPublic ? "createAccountPublic failed:" : "createAccountPrivate failed:", error || "")
+            d.showNotice(LogosNotice.Error, isPublic ? qsTr("Couldn't create a public account. Try again in a moment.")
+                                                     : qsTr("Couldn't create a private account. Try again in a moment."))
+        }
         // Until this is true the backend has not finished deciding whether there
         // is a wallet to open, so "not open" carries no information yet.
-        readonly property bool isStartupResolved: backend !== null && backend.isStartupResolved
+        readonly property bool isStartupResolved: root.backend !== null && root.backend.isStartupResolved
         // A saved wallet waits for its password before it can open.
-        readonly property bool needsPassword: backend !== null && backend.needsPassword
+        readonly property bool needsPassword: root.backend !== null && root.backend.needsPassword
 
         onIsStartupResolvedChanged: if (root.ready) updateStack(isWalletOpen)
+        onNeedsPasswordChanged: if (root.ready) updateStack(isWalletOpen)
 
         property var currentComponent: null
 
@@ -115,6 +139,9 @@ Rectangle {
             currentComponent = target
             stackView.replace(target)
         }
+
+        // Why the last Save of a deposit channel in Settings didn't go through, "" if it did.
+        property string channelSaveError: ""
 
         property string noticeMessage: ""
         property int noticeSeverity: LogosNotice.Error
@@ -148,17 +175,48 @@ Rectangle {
     }
 
     Connections {
-        target: backend
-        enabled: backend !== null
+        target: root.backend
+        enabled: root.backend !== null
         function onNoticeChanged() {
-            d.showNotice(LogosNotice.Error, backend.notice)
+            d.showNotice(LogosNotice.Error, root.backend.notice)
         }
     }
 
     color: Theme.palette.background
 
-    // One send at a time: simulate it, let the user review and adjust the fee,
-    // then send it with exactly the overrides that were reviewed.
+    // Dry runs for the Send form's inline fee: the same backend slot a send would use, with
+    // dryRun set. Every request is answered; the form drops answers it no longer needs, so an
+    // estimate and a Max running at once can't swallow each other's answer.
+    QtObject {
+        id: estimator
+
+        function run(slotName, slotArgs, feeParamsJson, onResult) {
+            if (!root.backend || typeof root.backend[slotName] !== "function") {
+                onResult({ ok: false, error: "", report: null })
+                return
+            }
+            logos.watch(root.backend[slotName](slotArgs[0], slotArgs[1], slotArgs[2], feeParamsJson, true),
+                function(raw) {
+                    var obj = null
+                    try { obj = JSON.parse(raw) } catch (e) {}
+                    if (obj && obj.success && obj.is_dry_run) {
+                        onResult({ ok: true, report: obj, error: "", code: 0 })
+                    } else {
+                        var message = obj && obj.error ? obj.error : raw
+                        var m = String(message || "").match(/wallet FFI error (\d+)/)
+                        // detail: the wallet's own words, which the code alone loses.
+                        onResult({ ok: false, report: null, error: ffiErrors.format(message),
+                                   code: m ? parseInt(m[1]) : -1, detail: String(message || "") })
+                    }
+                },
+                function(error) {
+                    onResult({ ok: false, report: null, error: qsTr("Error: %1").arg(error) })
+                })
+        }
+    }
+
+    // One send at a time, with the fee the Send form shows (Low / Market / Fast and any
+    // Advanced overrides): the form estimates it inline, so there is no review step.
     QtObject {
         id: sendFlow
 
@@ -168,72 +226,178 @@ Rectangle {
         property var args: []
         // Whether the real send generates a proof, which takes a while.
         property bool proves: false
-        // Bumped per send, so a late result of an earlier one is dropped.
-        property int generation: 0
 
-        function begin(dashboardView, slotName, slotArgs, generatesProof) {
-            if (!backend) return
-            dashboard = dashboardView
+        function begin(view, slotName, slotArgs, generatesProof) {
+            if (!root.backend) return
+            dashboard = view
             slot = slotName
             args = slotArgs
             proves = generatesProof
-            generation += 1
-            if (!dashboardView.previewFee) {
-                send("")
-                return
-            }
-            feeDialog.reset()
-            feeDialog.gasLimitEditable = !generatesProof
-            feeDialog.open()
-            simulate("")
-        }
-
-        function call(feeParamsJson, dryRun, onResult) {
-            logos.watch(backend[slot](args[0], args[1], args[2], feeParamsJson, dryRun),
-                onResult,
-                function(error) { onResult(JSON.stringify({ success: false, error: qsTr("Error: %1").arg(error) })) })
-        }
-
-        function simulate(feeParamsJson) {
-            feeDialog.busy = true
-            feeDialog.errorText = ""
-            const asked = generation
-            call(feeParamsJson, true, function(raw) {
-                if (asked !== generation) return
-                feeDialog.busy = false
-                var obj = null
-                try { obj = JSON.parse(raw) } catch (e) {}
-                if (obj && obj.success && obj.is_dry_run) {
-                    feeDialog.simulatedParams = feeParamsJson
-                    feeDialog.report = obj
-                } else {
-                    feeDialog.report = null
-                    feeDialog.errorText = ffiErrors.format(obj && obj.error ? obj.error : raw)
-                }
-            })
+            send(view.feeParams || "")
         }
 
         function send(feeParamsJson) {
-            feeDialog.close()
-            dashboard.transferPending = proves
-            call(feeParamsJson, false, function(raw) {
-                dashboard.transferPending = false
-                ffiErrors.applyTransferResult(dashboard, raw)
+            // Pending for every send, so the button is off and the page says so until the
+            // result: a public send makes no proof but still takes a few seconds.
+            dashboard.transferPending = true
+            dashboard.transferProving = proves
+            root.walletProving = proves
+            logos.watch(root.backend[slot](args[0], args[1], args[2], feeParamsJson, false),
+                function(raw) { sendFlow.finish(raw) },
+                function(error) { sendFlow.finish(JSON.stringify({ success: false, error: qsTr("Error: %1").arg(error) })) })
+        }
+
+        function finish(raw) {
+            root.walletProving = false
+            dashboard.transferPending = false
+            ffiErrors.applyTransferResult(dashboard, raw)
+        }
+    }
+
+    // What the views show about a public account, keyed by its account id (hex): its initial key,
+    // and whether the chain has it yet. Views ask with accountInfoWanted; answers land here.
+    //   commitment: the 32-byte key commitment (64 hex), "" until known
+    //   initialKey: what the LEZ command-line wallet's --to-initial-key takes: borsh SigningKeyState,
+    //               00 (Schnorr, the only kind this wallet makes) + commitment; "" until known
+    //   onChain:    "yes" once the sequencer returns the account; "unknown" otherwise (lez_core
+    //               can't tell "not on chain" from "unreachable"); "" while the first check runs
+    QtObject {
+        id: accountInfoStore
+
+        property var entries: ({})
+
+        function put(accountIdHex, fields) {
+            const next = Object.assign({}, accountInfoStore.entries)
+            next[accountIdHex] = Object.assign({ commitment: "", initialKey: "", onChain: "" },
+                                               next[accountIdHex] || {}, fields)
+            accountInfoStore.entries = next
+        }
+
+        function want(accountIdHex) {
+            const id = String(accountIdHex || "")
+            if (!root.backend || !/^[0-9a-fA-F]{64}$/.test(id)) return
+            const known = accountInfoStore.entries[id]
+            if (!known) accountInfoStore.put(id, {})
+            if (!known || known.commitment.length === 0) {
+                // Kept per account id, so a reply that arrives after the picker moved on lands
+                // on its own account and never shows under another.
+                deposit.lookup(id,
+                    function (commitment) {
+                        accountInfoStore.put(id, { commitment: commitment, initialKey: "00" + commitment })
+                    },
+                    function (message) { console.warn("deposit key lookup failed:", message) })
+            }
+            if (!known || known.onChain !== "yes") accountInfoStore.checkOnChain(id)
+        }
+
+        function checkOnChain(id) {
+            logos.watch(root.backend.publicAccountOnChain(id),
+                function (answer) { accountInfoStore.put(id, { onChain: answer === "yes" ? "yes" : "unknown" }) },
+                function (err) { accountInfoStore.put(id, { onChain: "unknown" }) })
+        }
+
+        // A sync can bring an account its first credit: ask again for the ones not seen yet.
+        function refresh() {
+            if (!root.backend) return
+            for (const id in accountInfoStore.entries)
+                if (accountInfoStore.entries[id].onChain !== "yes") accountInfoStore.checkOnChain(id)
+        }
+    }
+
+    Connections {
+        target: root.backend
+        enabled: root.backend !== null
+        // Once a sync has caught up, not on every 100-block chunk of it.
+        function onLastSyncedBlockChanged() {
+            if (root.backend.lastSyncedBlock >= root.backend.currentBlockHeight)
+                accountInfoStore.refresh()
+        }
+    }
+
+    // The deposit code and where it goes, for a public account: the answer to
+    // lez.choose_deposit_account and the request blockchain.bridge carries, one shape both ways.
+    // null until the account's key commitment is known. The channel ships with the release
+    // (metadata.json's lez_testnet preset); on another sequencer it is unknown and left out
+    // rather than guessed.
+    function depositTargetOf(accountIdHex, commitment) {
+        if (!/^[0-9a-f]{64}$/.test(commitment)) return null
+        // No channel, no target: a deposit without one goes wherever the Blockchain app's
+        // own channel points, which on any network but its own never arrives here.
+        const channel = root.backend ? root.backend.depositChannelId : ""
+        if (!/^[0-9a-f]{64}$/.test(channel)) return null
+        const target = {
+            account_id: Base58.encode(accountIdHex),
+            account_id_hex: accountIdHex,
+            key_commitment_hex: commitment,
+            deposit_code: deposit.code(commitment)
+        }
+        target.channel_id = channel
+        if (root.backend && root.backend.sequencerAddr.length > 0)
+            target.sequencer = root.backend.sequencerAddr
+        return target
+    }
+
+    // L1 → LEZ from the Bridge tab: opens the Blockchain app's Bridge with this account as the
+    // recipient. The outcome goes back to the tab as a note.
+    QtObject {
+        id: bridgeIn
+
+        property string note: ""
+        property bool noteIsError: false
+
+        function setNote(text, isError) {
+            bridgeIn.note = text
+            bridgeIn.noteIsError = isError
+        }
+
+        // What blockchain.bridge carries for this account: depositTargetOf's fields and the
+        // account's name as `label`; null while the key or the channel is unknown.
+        function targetFor(accountIdHex, label) {
+            const entry = accountInfoStore.entries[accountIdHex]
+            const target = root.depositTargetOf(accountIdHex, entry ? entry.commitment : "")
+            if (target && label && label.length > 0)
+                target.label = label
+            return target
+        }
+
+        // label: the account's name, which the Blockchain app shows for the recipient instead
+        // of a raw id.
+        function request(accountIdHex, label) {
+            bridgeIn.setNote("", false)
+            if (typeof logos.request !== "function") {
+                bridgeIn.setNote(qsTr("This Basecamp can't ask other apps."), true)
+                return
+            }
+            const target = bridgeIn.targetFor(accountIdHex, label)
+            if (!target) {
+                bridgeIn.setNote(qsTr("Couldn't read this account's key or the deposit channel yet. Try again in a moment."), true)
+                return
+            }
+            logos.request("blockchain.bridge", target, function (res) {
+                if (res && res.ok)
+                    bridgeIn.setNote(qsTr("Opened in the Blockchain app: choose the amount there and confirm."), false)
+                else if (res && res.error === "cancelled")
+                    bridgeIn.setNote(qsTr("Cancelled."), false)
+                else if (res && res.error === "unavailable")
+                    bridgeIn.setNote(qsTr("The Blockchain app isn't installed. Install it from Package Manager, then try again."), true)
+                else
+                    bridgeIn.setNote(qsTr("The Blockchain app didn't open: %1").arg(res && res.error ? res.error : qsTr("no answer")), true)
             })
         }
     }
 
-    // The one place the deposit code is worked out, for the Bridge tab and for answering
-    // lez.choose_deposit_account: the account's key commitment from the backend, checked to be
-    // 64 hex characters, then base58 of 01 00 00 + it (LEZ v0.4.1's DepositMetadata).
+    // The one place a public account's deposit key is read and the deposit code built, for the
+    // Bridge tab (accountInfoStore) and for answering lez.choose_deposit_account: the key
+    // commitment from the backend, checked to be 64 hex characters, and base58 of
+    // 01 00 00 + it (LEZ's DepositMetadata).
     QtObject {
         id: deposit
 
         function lookup(accountIdHex, onCommitment, onError) {
-            if (!backend) { onError(qsTr("Wallet backend unavailable.")); return }
-            logos.watch(backend.getPublicAccountKey(accountIdHex),
+            if (!root.backend) { onError(qsTr("Wallet root.backend unavailable.")); return }
+            logos.watch(root.backend.getPublicAccountKey(accountIdHex),
                 function (key) {
-                    const commitment = (key || "").trim().toLowerCase()
+                    const commitment = String(key || "").trim().toLowerCase()
                     if (/^[0-9a-f]{64}$/.test(commitment))
                         onCommitment(commitment)
                     else
@@ -244,35 +408,6 @@ Rectangle {
 
         function code(commitment) {
             return Base58.encode("010000" + commitment)
-        }
-    }
-
-    // The Bridge tab's "From the Logos Blockchain" side: the deposit code for the account it shows.
-    QtObject {
-        id: depositInfo
-        objectName: "depositInfo"
-
-        property string accountId: ""
-        property string depositCode: ""
-        property bool loading: false
-
-        function select(accountIdHex) {
-            accountId = accountIdHex
-            depositCode = ""
-            loading = accountIdHex.length > 0
-            if (!loading) return
-            // A reply for an account no longer selected is dropped: lookups can return out of
-            // order when the picker moves on before the backend answers.
-            deposit.lookup(accountIdHex,
-                function (commitment) {
-                    if (depositInfo.accountId !== accountIdHex) return
-                    depositInfo.loading = false
-                    depositInfo.depositCode = deposit.code(commitment)
-                },
-                function () {
-                    if (depositInfo.accountId !== accountIdHex) return
-                    depositInfo.loading = false
-                })
         }
     }
 
@@ -328,13 +463,28 @@ Rectangle {
             if (expired()) { drop(); return }
             if (requestId.length === 0 || !root.ready || !d.isWalletOpen || receiveDepositDialog.opened)
                 return
+            // The wallet is open but its network has no deposit channel: refuse rather than
+            // answer without one, and say where to set it.
+            if (!root.backend || root.backend.depositChannelId.length === 0) {
+                const asker = requester
+                finish(requestId, false, undefined, "unavailable")
+                d.showNotice(LogosNotice.Warning,
+                             qsTr("%1 asked for an account to deposit into, but no deposit channel is set for %2. Set it in Settings, then try again.")
+                                 .arg(asker.length > 0 ? asker : qsTr("An app"))
+                                 .arg(root.networkNameOf(root.networkKey) || qsTr("this network")))
+                return
+            }
             receiveDepositDialog.requesterName = requester
             receiveDepositDialog.open()
         }
 
+        // The channel the last accepted answer named, so a check can read what was sent.
+        property string answeredChannel: ""
+
         // Answers reqId only if it is still the request on screen.
         function finish(reqId, ok, data, error) {
             if (reqId.length === 0 || reqId !== requestId) return
+            if (ok && data) answeredChannel = String(data.channel_id || "")
             logos.respond(reqId, ok, data, error)
             requestId = ""
             deadline.stop()
@@ -345,19 +495,12 @@ Rectangle {
             deposit.lookup(accountIdHex,
                 function (commitment) {
                     if (reqId !== requestId) return  // replaced or expired while the key was looked up
-                    // The channel ships with the release (metadata.json's lez_testnet preset); for
-                    // another sequencer it is unknown and left out rather than guessed.
-                    const answer = {
-                        account_id: Base58.encode(accountIdHex),
-                        account_id_hex: accountIdHex,
-                        key_commitment_hex: commitment,
-                        deposit_code: deposit.code(commitment)
+                    const target = root.depositTargetOf(accountIdHex, commitment)
+                    if (!target) {
+                        receiveDepositDialog.fail(qsTr("No deposit channel is set for this network. Set it in Settings."))
+                        return
                     }
-                    if (backend.depositChannelId.length > 0)
-                        answer.channel_id = backend.depositChannelId
-                    if (backend.sequencerAddr.length > 0)
-                        answer.sequencer = backend.sequencerAddr
-                    finish(reqId, true, answer, "")
+                    finish(reqId, true, target, "")
                     receiveDepositDialog.finish()
                 },
                 function (message) {
@@ -395,18 +538,12 @@ Rectangle {
         onDeclined: receiveDeposit.finish(receiveDeposit.requestId, false, undefined, "cancelled")
     }
 
-    FeeConfirmDialog {
-        id: feeDialog
-        onSimulateRequested: (feeParamsJson) => sendFlow.simulate(feeParamsJson)
-        onSendRequested: (feeParamsJson) => sendFlow.send(feeParamsJson)
-    }
-
     SetLabelDialog {
         id: setLabelDialog
 
         onCheckAvailabilityRequested: (label) => {
-            if (!backend) return
-            logos.watch(backend.checkLabelAvailable(label),
+            if (!root.backend) return
+            logos.watch(root.backend.checkLabelAvailable(label),
                 function(available) {
                     // The user may have kept typing while this round-trip was in
                     // flight — only apply the result if it still matches the
@@ -427,11 +564,11 @@ Rectangle {
         }
 
         onSaveRequested: (accountId, isPublic, label) => {
-            if (!backend) {
-                setLabelDialog.reportSaveError(qsTr("Wallet backend unavailable."))
+            if (!root.backend) {
+                setLabelDialog.reportSaveError(qsTr("Wallet root.backend unavailable."))
                 return
             }
-            logos.watch(backend.addLabel(label, accountId, isPublic),
+            logos.watch(root.backend.addLabel(label, accountId, isPublic),
                 function(errorMessage) {
                     // The dialog may have been reopened for a different account while
                     // this round-trip was in flight — only apply the result if it's
@@ -465,11 +602,225 @@ Rectangle {
         onDismissed: d.noticeMessage = ""
     }
 
+    // ---- The LEZ app's frame: title, network and wallet chips, tabs -----------
+
+    // createNew()'s failure in words: the backend's error_code, or the sentence it sent.
+    function createErrorText(result) {
+        switch (result.error_code) {
+        case "bad_channel": return qsTr("The deposit channel is 64 hex characters, or leave it empty.")
+        case "too_many_wallets": return qsTr("Too many wallets next to %1. Move some away and try again.").arg(result.folder || "")
+        default:            return result.error || qsTr("Failed to create wallet.")
+        }
+    }
+
+    // The open wallet's network (the backend's networkKey), in words; "" with no wallet open.
+    function networkNameOf(key) {
+        switch (key) {
+        case "testnet": return qsTr("Testnet")
+        case "devnet":  return qsTr("Devnet")
+        case "local":   return qsTr("Local")
+        case "custom":  return qsTr("Custom")
+        default:        return ""
+        }
+    }
+    readonly property string networkKey: root.backend ? root.backend.networkKey : ""
+    // ---- Tabs, by key. Unlocked: the app's tabs; on the way in: the wallet's own screens.
+    property string currentTab: "wallet"
+    // The header's chips: the network, then the wallet's sync against it. Beside the title,
+    // or under the subtitle when the window is too narrow for them.
+    readonly property bool narrow: width < 760
+
+    component NetworkChip: LogosBadge {
+        readonly property string name: root.networkNameOf(root.networkKey)
+        Layout.alignment: Qt.AlignVCenter
+        visible: d.isWalletOpen && name.length > 0
+        text: name
+        color: Theme.palette.accentOrange
+        HoverHandler { id: networkChipHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: root.currentTab = "settings" }
+        LogosToolTip {
+            visible: networkChipHover.hovered
+            delay: 400
+            placement: LogosToolTip.Bottom
+            text: root.backend ? root.backend.sequencerAddr : ""
+        }
+    }
+
+    // A private send's proof keeps lez_core busy for minutes. It doesn't answer the height
+    // poll meanwhile, which the backend reads as "can't reach the sequencer": not a fault. While
+    // the proof runs, and for a short while after (the next poll clears it), no sync problem
+    // shows and the wallet chip says Proving.
+    property bool walletProving: false
+    property bool proofGrace: false
+    onWalletProvingChanged: {
+        if (walletProving) proofGrace = true
+        else proofGraceTimer.restart()
+    }
+    Timer {
+        id: proofGraceTimer
+        interval: 30000
+        onTriggered: root.proofGrace = false
+    }
+    // The backend's syncProblem code, in words ("" for none).
+    function syncProblemText(code) {
+        if (!root.backend) return ""
+        switch (code) {
+        case 1: return qsTr("Can't reach the sequencer at %1. Balances may be out of date.").arg(root.backend.sequencerAddr)
+        case 2: return qsTr("Sync stopped at block %1 of %2. The sequencer's blocks don't read as this wallet's LEZ version: check the network.")
+                           .arg(root.backend.lastSyncedBlock).arg(root.backend.currentBlockHeight)
+        default: return ""
+        }
+    }
+    readonly property string syncProblemShown: root.proofGrace || !root.backend ? "" : root.syncProblemText(root.backend.syncProblem)
+
+    component WalletChip: LogosBadge {
+        id: walletChip
+        readonly property bool problem: root.syncProblemShown.length > 0
+        // A few blocks behind is normal between polls: only a real catch-up reads as syncing.
+        readonly property bool syncing: root.backend !== null && root.backend.currentBlockHeight > 0
+                                        && root.backend.currentBlockHeight - root.backend.lastSyncedBlock > 10
+        readonly property int percent: root.backend && root.backend.currentBlockHeight > 0
+            ? Math.min(99, Math.floor(100 * root.backend.lastSyncedBlock / root.backend.currentBlockHeight)) : 0
+        Layout.alignment: Qt.AlignVCenter
+        visible: d.isWalletOpen
+        text: qsTr("Wallet") + " · " + (problem ? qsTr("Not syncing")
+                                        : root.walletProving ? qsTr("Proving…")
+                                        : syncing ? qsTr("Syncing %1%").arg(percent) : qsTr("Synced"))
+        color: problem ? Theme.palette.error
+             : root.walletProving || syncing ? Theme.palette.warning : Theme.palette.success
+        HoverHandler { id: walletChipHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: root.currentTab = "balance" }
+        LogosToolTip {
+            visible: walletChipHover.hovered
+            delay: 400
+            placement: LogosToolTip.Bottom
+            text: walletChip.problem ? root.syncProblemShown
+                : root.walletProving ? qsTr("Making the proof for your private send. The wallet syncs again when it's done.")
+                : qsTr("Scanned block %1 of %2").arg(root.backend ? root.backend.lastSyncedBlock : 0)
+                                                .arg(root.backend ? root.backend.currentBlockHeight : 0)
+        }
+    }
+
+    // The chips in a row beside the title, or wrapping under it on a narrow window.
+    component StatusChips: RowLayout {
+        property string tag: ""
+        spacing: Theme.spacing.small
+        NetworkChip { objectName: "lezNetworkChip" + parent.tag }
+        WalletChip { objectName: "lezWalletChip" + parent.tag }
+    }
+    component StatusChipsFlow: Flow {
+        property string tag: ""
+        spacing: Theme.spacing.small
+        NetworkChip { objectName: "lezNetworkChip" + parent.tag }
+        WalletChip { objectName: "lezWalletChip" + parent.tag }
+    }
+
+    signal tabReselected(string key)
+    readonly property var tabKeys: d.isWalletOpen
+        ? ["balance", "send", "bridge", "settings"]
+        : ["wallet"]
+    readonly property var tabTitles: ({ balance: qsTr("Accounts"), send: qsTr("Send"), bridge: qsTr("Bridge"),
+                                        settings: qsTr("Settings"), wallet: qsTr("Wallet") })
+    // A tab that isn't on the bar any more (the wallet opened or closed) falls back to the first.
+    onTabKeysChanged: if (tabKeys.indexOf(currentTab) < 0) currentTab = tabKeys[0]
+
+    // The frame belongs to the app, not to the way in: the welcome, unlock and setup screens
+    // stay full screen.
+    readonly property bool frameShown: d.isWalletOpen
+
+    ColumnLayout {
+        id: frameHeader
+        visible: root.frameShown
+        height: visible ? implicitHeight : 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: Theme.spacing.xlarge
+        anchors.rightMargin: Theme.spacing.xlarge
+        anchors.topMargin: Theme.spacing.large
+        spacing: Theme.spacing.medium
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spacing.medium
+
+            // Title row as in the other wallet apps: the name and its help, a line under it.
+            ColumnLayout {
+                spacing: Theme.spacing.tiny
+                RowLayout {
+                    spacing: Theme.spacing.small
+                    LogosText {
+                        objectName: "lezAppTitle"
+                        text: qsTr("LEZ")
+                        color: Theme.palette.text
+                        font.pixelSize: Theme.typography.titleText
+                        font.weight: Theme.typography.weightBold
+                    }
+                    LogosInfoButton {
+                        objectName: "lezAppHelp"
+                        title: qsTr("LEZ")
+                        Accessible.name: qsTr("Help: LEZ")
+                        text: qsTr("Your wallet on the Logos Execution Zone. "
+                                   + "Public accounts are visible on chain; private ones are known only "
+                                   + "to you, and transfers between them are proved on this computer.")
+                    }
+                }
+                LogosText {
+                    objectName: "lezAppSubtitle"
+                    text: qsTr("Your LEZ accounts and transfers.")
+                    color: Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+            }
+
+            Item { Layout.fillWidth: true }
+
+            // The chips, as in the other wallet apps: beside the title, or under the
+            // subtitle on a narrow window.
+            StatusChips {
+                Layout.alignment: Qt.AlignVCenter
+                visible: !root.narrow
+            }
+        }
+
+        // On a narrow window the chips get their own row under the title, and wrap.
+        StatusChipsFlow {
+            tag: "Narrow"
+            Layout.fillWidth: true
+            visible: root.narrow
+        }
+
+        LogosTabBar {
+            id: appTabs
+            objectName: "lezAppTabs"
+            Layout.fillWidth: true
+            currentIndex: Math.max(0, root.tabKeys.indexOf(root.currentTab))
+            Repeater {
+                model: root.tabKeys
+                LogosTabButton {
+                    required property string modelData
+                    objectName: "lezTab_" + modelData
+                    text: root.tabTitles[modelData]
+                    // At least its label's width; on a narrow window the bar scrolls sideways.
+                    width: Math.max(implicitWidth + Theme.spacing.large,
+                                    appTabs.availableWidth / Math.max(1, root.tabKeys.length))
+                    // Clicking the tab you're on goes to its start (an account's page back to
+                    // the list), as a tab does in the other wallets.
+                    onClicked: {
+                        if (root.currentTab === modelData) root.tabReselected(modelData)
+                        root.currentTab = modelData
+                    }
+                }
+            }
+        }
+    }
+
     StackView {
         id: stackView
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: parent.top
+        anchors.top: root.frameShown ? frameHeader.bottom : parent.top
+        anchors.topMargin: root.frameShown ? Theme.spacing.small : 0
         anchors.bottom: parent.bottom
 
         Component {
@@ -482,19 +833,20 @@ Rectangle {
             OnboardingView {
                 id: onboarding
 
-                testnetUrl: backend ? backend.testnetUrl : ""
-                localhostUrl: backend ? backend.localhostUrl : ""
+                devnetUrl: root.backend ? root.backend.devnetUrl : ""
+                testnetUrl: root.backend ? root.backend.testnetUrl : ""
+                localhostUrl: root.backend ? root.backend.localhostUrl : ""
                 // A saved wallet: the home screen asks for its password; "I already have a
                 // wallet" starts from its paths.
                 savedWallet: d.needsPassword
-                savedConfigPath: backend ? backend.configPath : ""
-                savedStoragePath: backend ? backend.storagePath : ""
+                savedConfigPath: root.backend ? root.backend.configPath : ""
+                savedStoragePath: root.backend ? root.backend.storagePath : ""
 
                 onUnlockWallet: function(password) {
-                    if (!backend) return
+                    if (!root.backend) return
                     onboarding.unlockBusy = true
                     // "" on success, the reason otherwise; a wrong password stays on the home screen.
-                    logos.watch(backend.unlockSaved(password),
+                    logos.watch(root.backend.unlockSaved(password),
                         function(errorMessage) {
                             onboarding.unlockBusy = false
                             if (errorMessage) onboarding.unlockFailed(errorMessage)
@@ -507,20 +859,20 @@ Rectangle {
                     )
                 }
                 onDefaultPathsWanted: {
-                    if (!backend) return
-                    logos.watch(backend.defaultWalletFiles(),
+                    if (!root.backend) return
+                    logos.watch(root.backend.defaultWalletFiles(),
                         function(files) {
                             if (files && files.length === 2) onboarding.offerDefaultPaths(files[0], files[1])
                         },
                         function(error) {})
                 }
 
-                onCreateWallet: function(password, sequencerUrl) {
-                    if (!backend) return
+                onCreateWallet: function(password, sequencerUrl, depositChannelId) {
+                    if (!root.backend) return
                     onboarding.createError = ""
                     onboarding.busyMessage = qsTr("Creating your wallet…")
                     onboarding.busy = true
-                    logos.watch(backend.createNew(password, sequencerUrl),
+                    logos.watch(root.backend.createNew(password, sequencerUrl, depositChannelId),
                         function(raw) {
                             onboarding.busy = false
                             var result = {}
@@ -532,7 +884,7 @@ Rectangle {
                                 return
                             }
                             if (!result.success) {
-                                onboarding.createError = result.error || qsTr("Failed to create wallet.")
+                                onboarding.createError = root.createErrorText(result)
                                 d.updateStack(d.isWalletOpen)
                                 return
                             }
@@ -547,12 +899,12 @@ Rectangle {
                 }
 
                 onOpenWallet: function(configPath, storagePath, password) {
-                    if (!backend) return
+                    if (!root.backend) return
                     onboarding.openError = ""
                     onboarding.busyMessage = qsTr("Opening your wallet…")
                     onboarding.busy = true
                     // Empty string on success, human-readable message otherwise.
-                    logos.watch(backend.openExisting(configPath, storagePath, password),
+                    logos.watch(root.backend.openExisting(configPath, storagePath, password),
                         function(errorMessage) {
                             onboarding.busy = false
                             if (errorMessage)
@@ -573,54 +925,122 @@ Rectangle {
 
         Component {
             id: mainView
-            DashboardView {
-                id: dashboardView
+            AppView {
+                id: appView
+                estimatesFees: true
+                onFeeEstimateRequested: (ticket, slotName, slotArgs, feeParamsJson) =>
+                    estimator.run(slotName, slotArgs, feeParamsJson,
+                                  function (result) { appView.feeEstimated(ticket, result) })
+                page: root.currentTab
+                networkKey: root.networkKey
+                networkName: root.networkNameOf(root.networkKey)
+                storagePath: root.backend ? root.backend.storagePath : ""
                 accountModel: root.accountModel
                 publicAccountModel: root.publicAccountModel
                 privateAccountModel: root.privateAccountModel
-                lastSyncedBlock: backend ? backend.lastSyncedBlock : 0
-                currentBlockHeight: backend ? backend.currentBlockHeight : 0
-                depositCode: depositInfo.depositCode
-                depositChannelId: backend ? backend.depositChannelId : ""
-                depositLoading: depositInfo.loading
-                onDepositAccountSelected: (accountId) => depositInfo.select(accountId)
+                lastSyncedBlock: root.backend ? root.backend.lastSyncedBlock : 0
+                currentBlockHeight: root.backend ? root.backend.currentBlockHeight : 0
+                onTabRequested: (key) => root.currentTab = key
+                Connections {
+                    target: root
+                    function onTabReselected(key) { if (key === "balance") appView.openAccountId = "" }
+                }
+                sequencerAddr: root.backend ? root.backend.sequencerAddr : ""
+                channelId: root.backend ? root.backend.depositChannelId : ""
+                channelSaveError: d.channelSaveError
+                onDepositChannelSaveRequested: (channelIdHex) => {
+                    if (!root.backend) return
+                    d.channelSaveError = ""
+                    logos.watch(root.backend.setDepositChannel(channelIdHex),
+                        function (code) {
+                            d.channelSaveError = code === "" ? ""
+                                : code === "bad_channel" ? qsTr("A channel ID is 64 hex characters.")
+                                : code === "preset" ? qsTr("This network's channel comes with the app.")
+                                : qsTr("Open a wallet first.")
+                        },
+                        function (error) { d.channelSaveError = qsTr("Error: %1").arg(error) })
+                }
+                accountInfo: accountInfoStore.entries
+                bridgeInNote: bridgeIn.note
+                bridgeInNoteIsError: bridgeIn.noteIsError
+                onAccountInfoWanted: (accountIdHex) => accountInfoStore.want(accountIdHex)
+                onBridgeInRequested: (accountIdHex, label) => bridgeIn.request(accountIdHex, label)
+                syncProblem: root.syncProblemShown
 
+                creatingPublicAccount: d.creatingPublicAccount
+                creatingPrivateAccount: d.creatingPrivateAccount
                 onCreatePublicAccountRequested: {
-                    if (!backend) { console.warn("backend is null"); return }
+                    if (!root.backend) { console.warn("root.backend is null"); return }
+                    if (d.creatingPublicAccount) return
+                    d.publicCountAtCreate = d.countOf(root.publicAccountModel)
+                    d.publicCreateTicks = 0
+                    d.creatingPublicAccount = true
                     // accountModel updates via NOTIFY when the backend's refreshAccounts()
                     // runs after creation.
-                    logos.watch(backend.createAccountPublic(),
-                        null,
-                        function(error) { console.warn("createAccountPublic failed:", error) })
+                    logos.watch(root.backend.createAccountPublic(),
+                        function(accountId) { if (!accountId) d.createFailed(true, "") },
+                        function(error) { d.createFailed(true, error) })
                 }
                 onCreatePrivateAccountRequested: {
-                    if (!backend) { console.warn("backend is null"); return }
-                    logos.watch(backend.createAccountPrivate(),
-                        null,
-                        function(error) { console.warn("createAccountPrivate failed:", error) })
+                    if (!root.backend) { console.warn("root.backend is null"); return }
+                    if (d.creatingPrivateAccount) return
+                    d.privateCountAtCreate = d.countOf(root.privateAccountModel)
+                    d.privateCreateTicks = 0
+                    d.creatingPrivateAccount = true
+                    logos.watch(root.backend.createAccountPrivate(),
+                        function(accountId) { if (!accountId) d.createFailed(false, "") },
+                        function(error) { d.createFailed(false, error) })
                 }
                 onFetchBalancesRequested: {
-                    if (!backend) { console.warn("backend is null"); return }
-                    backend.refreshBalances()  // void slot, fire-and-forget
+                    if (!root.backend) { console.warn("root.backend is null"); return }
+                    root.backend.refreshBalances()  // void slot, fire-and-forget
                 }
                 onTransferPublicRequested: (fromId, toAddress, amount) =>
-                    sendFlow.begin(dashboardView, "transferPublic", [fromId, toAddress, amount], false)
+                    sendFlow.begin(appView, "transferPublic", [fromId, toAddress, amount], false)
                 onTransferPrivateRequested: (fromId, toKeysJsonOrAddress, amount) =>
-                    sendFlow.begin(dashboardView, "transferPrivate", [fromId, toKeysJsonOrAddress, amount], true)
+                    sendFlow.begin(appView, "transferPrivate", [fromId, toKeysJsonOrAddress, amount], true)
                 onTransferPrivateOwnedRequested: (fromId, toAccountId, amount) =>
-                    sendFlow.begin(dashboardView, "transferPrivateOwned", [fromId, toAccountId, amount], true)
+                    sendFlow.begin(appView, "transferPrivateOwned", [fromId, toAccountId, amount], true)
                 onTransferShieldedRequested: (fromId, toKeysJsonOrAddress, amount) =>
-                    sendFlow.begin(dashboardView, "transferShielded", [fromId, toKeysJsonOrAddress, amount], true)
+                    sendFlow.begin(appView, "transferShielded", [fromId, toKeysJsonOrAddress, amount], true)
                 onTransferShieldedOwnedRequested: (fromId, toAccountId, amount) =>
-                    sendFlow.begin(dashboardView, "transferShieldedOwned", [fromId, toAccountId, amount], true)
+                    sendFlow.begin(appView, "transferShieldedOwned", [fromId, toAccountId, amount], true)
                 onTransferDeshieldedRequested: (fromId, toAccountId, amount) =>
-                    sendFlow.begin(dashboardView, "transferDeshielded", [fromId, toAccountId, amount], true)
+                    sendFlow.begin(appView, "transferDeshielded", [fromId, toAccountId, amount], true)
                 onBridgeWithdrawRequested: (fromId, bedrockAccountPkHex, amount) =>
-                    sendFlow.begin(dashboardView, "bridgeWithdraw", [fromId, bedrockAccountPkHex, amount], false)
+                    sendFlow.begin(appView, "bridgeWithdraw", [fromId, bedrockAccountPkHex, amount], false)
                 onLabelRequested: (accountId, isPublic) => {
                     setLabelDialog.accountId = accountId
                     setLabelDialog.isPublic = isPublic
                     setLabelDialog.open()
+                }
+            }
+        }
+    }
+
+    // Clears a New account's Creating… once the account is in its list (see d.creatingPublicAccount),
+    // or says so when it hasn't shown up in two minutes.
+    Timer {
+        interval: 1000
+        repeat: true
+        running: d.creatingPublicAccount || d.creatingPrivateAccount
+        onTriggered: {
+            if (d.creatingPublicAccount) {
+                d.publicCreateTicks += 1
+                if (d.countOf(root.publicAccountModel) > d.publicCountAtCreate) {
+                    d.creatingPublicAccount = false
+                } else if (d.publicCreateTicks >= d.createTimeoutTicks) {
+                    d.creatingPublicAccount = false
+                    d.showNotice(LogosNotice.Warning, qsTr("The new public account hasn't appeared after two minutes."))
+                }
+            }
+            if (d.creatingPrivateAccount) {
+                d.privateCreateTicks += 1
+                if (d.countOf(root.privateAccountModel) > d.privateCountAtCreate) {
+                    d.creatingPrivateAccount = false
+                } else if (d.privateCreateTicks >= d.createTimeoutTicks) {
+                    d.creatingPrivateAccount = false
+                    d.showNotice(LogosNotice.Warning, qsTr("The new private account hasn't appeared after two minutes."))
                 }
             }
         }

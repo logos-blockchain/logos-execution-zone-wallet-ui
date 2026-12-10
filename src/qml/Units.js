@@ -270,6 +270,28 @@ function compareLepta(a, b) {
     return x < y ? -1 : (x > y ? 1 : 0)
 }
 
+// Exact a − b of lepta strings, schoolbook subtraction like _add; "" when either isn't
+// a lepta figure or b is larger (no negative balances to show).
+function subLepta(a, b) {
+    const x = _stripLeadingZeros(String(a || "").trim())
+    const y = _stripLeadingZeros(String(b || "").trim())
+    if (!_digitsOnly(x) || !_digitsOnly(y) || compareLepta(x, y) < 0)
+        return ""
+    let out = ""
+    let borrow = 0
+    let i = x.length - 1
+    let j = y.length - 1
+    while (i >= 0) {
+        let digit = (x.charCodeAt(i) - 48) - borrow - (j >= 0 ? y.charCodeAt(j) - 48 : 0)
+        borrow = digit < 0 ? 1 : 0
+        if (digit < 0) digit += 10
+        out = String(digit) + out
+        i -= 1
+        j -= 1
+    }
+    return _stripLeadingZeros(out)
+}
+
 // Strips grouping and normalises the decimal point to '.', so "1.234,5" (de)
 // and "1,234.5" (en) both become "1234.5". Locale knowledge stops here;
 // everything downstream sees canonical text.
