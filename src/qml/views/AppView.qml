@@ -46,6 +46,8 @@ Item {
     property string channelId: ""
     // Why the last Save of a deposit channel in Settings didn't go through, "" if it did.
     property string channelSaveError: ""
+    // The backend confirmed the last Save of a deposit channel.
+    property bool channelSaved: false
     // Public accounts by account id (hex): { commitment, initialKey, onChain }, as the top view
     // learns them (ask with accountInfoWanted).
     property var accountInfo: ({})
@@ -257,6 +259,7 @@ Item {
                     networkName: root.networkName
                     channelId: root.channelId
                     channelSaveError: root.channelSaveError
+                    channelSaved: root.channelSaved
                     onDepositChannelSaveRequested: channelIdHex => root.depositChannelSaveRequested(channelIdHex)
                     sequencerAddr: root.sequencerAddr
                     storagePath: root.storagePath

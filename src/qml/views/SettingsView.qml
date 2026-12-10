@@ -20,6 +20,8 @@ ColumnLayout {
     // The deposit channel (64 hex, "" if unknown), and why the last Save of one didn't go through.
     property string channelId: ""
     property string channelSaveError: ""
+    // The backend confirmed the last Save: "Saved" shows until the field is edited again.
+    property bool channelSaved: false
 
     // Local / Custom: save this deposit channel for the wallet's sequencer (64 hex, "" clears it).
     signal depositChannelSaveRequested(string channelIdHex)
@@ -30,6 +32,8 @@ ColumnLayout {
         readonly property bool channelEditable: root.networkKey === "local" || root.networkKey === "custom"
         readonly property string typed: channelField.text.trim()
         readonly property bool typedValid: typed.length === 0 || /^[0-9a-fA-F]{64}$/.test(typed)
+        readonly property bool savedShown: root.channelSaved && root.channelSaveError.length === 0
+                                           && typed.toLowerCase() === root.channelId
     }
 
     // The Explorer's: the network indexer it reads from ("" when it runs its own sequencer),
@@ -81,7 +85,9 @@ ColumnLayout {
         objectName: "lezSettingsChannel"
         Layout.fillWidth: true
         label: qsTr("Deposit channel")
-        help: d.channelEditable ? qsTr("The channel this sequencer posts to on the Logos Blockchain. Bridging in is off until it is set.") : qsTr("Where a deposit into this wallet goes on the Logos Blockchain. It comes with the app for %1.").arg(root.networkName.length > 0 ? root.networkName : qsTr("this network"))
+        help: !d.channelEditable ? qsTr("Where a deposit into this wallet goes on the Logos Blockchain. It comes with the app for %1.").arg(root.networkName.length > 0 ? root.networkName : qsTr("this network"))
+            : root.channelId.length > 0 ? qsTr("The channel this sequencer posts to on the Logos Blockchain. Deposits into this wallet go there.")
+            : qsTr("The channel this sequencer posts to on the Logos Blockchain. Bridging in is off until it is set.")
         error: !d.typedValid ? qsTr("A channel ID is 64 hex characters.") : root.channelSaveError
 
         Value {
@@ -105,6 +111,13 @@ ColumnLayout {
                 enabled: d.typedValid && d.typed.toLowerCase() !== root.channelId
                 onClicked: root.depositChannelSaveRequested(d.typed)
             }
+        }
+        LogosText {
+            objectName: "lezSettingsChannelSaved"
+            visible: d.channelEditable && d.savedShown
+            text: qsTr("Saved")
+            color: Theme.palette.success
+            font.pixelSize: Theme.typography.secondaryText
         }
     }
 

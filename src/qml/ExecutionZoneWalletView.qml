@@ -146,8 +146,10 @@ Rectangle {
             stackView.replace(target)
         }
 
-        // Why the last Save of a deposit channel in Settings didn't go through, "" if it did.
+        // Why the last Save of a deposit channel in Settings didn't go through, "" if it did,
+        // and whether the backend confirmed it.
         property string channelSaveError: ""
+        property bool channelSaved: false
 
         property string noticeMessage: ""
         property int noticeSeverity: LogosNotice.Error
@@ -1155,11 +1157,14 @@ Rectangle {
                 sequencerAddr: root.backend ? root.backend.sequencerAddr : ""
                 channelId: root.backend ? root.backend.depositChannelId : ""
                 channelSaveError: d.channelSaveError
+                channelSaved: d.channelSaved
                 onDepositChannelSaveRequested: (channelIdHex) => {
                     if (!root.backend) return
                     d.channelSaveError = ""
+                    d.channelSaved = false
                     logos.watch(root.backend.setDepositChannel(channelIdHex),
                         function (code) {
+                            d.channelSaved = code === ""
                             d.channelSaveError = code === "" ? ""
                                 : code === "bad_channel" ? qsTr("A channel ID is 64 hex characters.")
                                 : code === "preset" ? qsTr("This network's channel comes with the app.")

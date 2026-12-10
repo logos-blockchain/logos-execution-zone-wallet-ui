@@ -124,6 +124,12 @@ test("settings: a malformed channel can't be saved; a valid one is kept and used
   expectEqual(await onNamed(app, "lezSettingsChannelSave", "enabled"), true, "Save with a valid channel");
   await onNamed(app, "lezSettingsChannelField", "root.depositChannelSaveRequested(d.typed)");
   await until(app, "the saved channel", async () => (await onView(app, "root.backend.depositChannelId")) === CHANNEL);
+  await until(app, "the Saved line", async () => (await onNamed(app, "lezSettingsChannelSaved", "visible")) === true);
+  const help = await onNamed(app, "lezSettingsChannel", "help");
+  if (/off until it is set/.test(help)) throw new Error(`help still says the channel is unset: ${help}`);
+  await onNamed(app, "lezSettingsChannelField", `channelField.text = "${"ab".repeat(32)}"`);
+  expectEqual(await onNamed(app, "lezSettingsChannelSaved", "visible"), false, "Saved after editing again");
+  await onNamed(app, "lezSettingsChannelField", `channelField.text = "${CHANNEL}"`);
 });
 
 test("bridge: with a channel, blockchain.bridge carries it and the account's name", async (app) => {
