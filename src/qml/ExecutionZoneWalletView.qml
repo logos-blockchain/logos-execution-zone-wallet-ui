@@ -396,7 +396,7 @@ Rectangle {
         id: deposit
 
         function lookup(accountIdHex, onCommitment, onError) {
-            if (!root.backend) { onError(qsTr("Wallet root.backend unavailable.")); return }
+            if (!root.backend) { onError(qsTr("Wallet backend unavailable.")); return }
             logos.watch(root.backend.getPublicAccountKey(accountIdHex),
                 function (key) {
                     const commitment = String(key || "").trim().toLowerCase()
@@ -567,7 +567,7 @@ Rectangle {
 
         onSaveRequested: (accountId, isPublic, label) => {
             if (!root.backend) {
-                setLabelDialog.reportSaveError(qsTr("Wallet root.backend unavailable."))
+                setLabelDialog.reportSaveError(qsTr("Wallet backend unavailable."))
                 return
             }
             logos.watch(root.backend.addLabel(label, accountId, isPublic),
