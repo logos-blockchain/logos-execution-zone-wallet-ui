@@ -72,4 +72,60 @@ class LEZWalletBackend
 
     SLOT(bool checkLabelAvailable(QString label))
     SLOT(QString addLabel(QString label, QString accountIdHex, bool isPublic))
+
+    // ---- Explorer (the LEZ app's Explorer tab; logic in explorer/ExplorerService) ----
+    // Nothing here waits: a read is a void slot, answered later by a signal or a PROP.
+    //
+    // Where the Explorer reads from follows the wallet's network (the open wallet's, else the last
+    // one used, else testnet): explorerNetworkKey names it (as networkKey does), explorerSource
+    // says from where: 0 waiting (no network yet), 1 the follower through the Blockchain node on
+    // this computer, 2 the network's indexer (explorerIndexerUrl), 3 unavailable (Local or Custom
+    // without a channel). explorerChannelId is the channel the follower reads: testnet's and
+    // devnet's from metadata.json, the deposit channel set in Settings for Local and Custom.
+    PROP(QString explorerNetworkKey READONLY)
+    PROP(int explorerSource=0 READONLY)
+    PROP(QString explorerChannelId READONLY)
+    PROP(QString explorerIndexerUrl READONLY)
+    // Recent blocks, newest first; the 2 s tip poll prepends, explorerLoadMoreBlocks appends.
+    PROP(QVariantList explorerRecentBlocks READONLY)
+    PROP(qlonglong explorerChainHeight=0 READONLY)
+    // { state, blockId, replayedSlot, targetSlot, startError, node, nodeUrl, nodeChainId }, codes the view words:
+    //   state: 0 waiting, 1 unavailable, 2 starting, 3 syncing (replayedSlot of targetSlot when
+    //     targetSlot > 0), 4 up to date, 5 stalled, 6 stopped, 7 start failed (startError),
+    //     8 error (a status this app can't read, or a state it doesn't know), 9 the indexer
+    //     doesn't answer.
+    //   startError: lez_core's FfiOperationError (1 null pointer, 3 invalid argument,
+    //     4 initialisation: a locked or unwritable store, a bad field or no node, 14 the previous
+    //     start still holds the store), -1 the follower's home couldn't be set up, -2 the saved
+    //     config doesn't parse as this LEZ version's, -3 lez_core didn't answer yet; 0 none.
+    //   node (follower only), from the Blockchain app's blockchain_module: 0 not checked, 1 its node
+    //     runs, 2 its node isn't running, 3 the Blockchain app's module isn't loaded, 4 its node is on
+    //     another network (nodeChainId, compared with the network's chain id from metadata.json).
+    PROP(QVariantMap explorerSyncStatus READONLY)
+    // The follower's config JSON in effect, and the default (Settings' "Reset to default").
+    PROP(QString explorerConfigText READONLY)
+    PROP(QString explorerDefaultConfig READONLY)
+
+    // Save the follower's config: answered by explorerSettingsAnswered("save", code, detail).
+    // code: "started" (saved, follower restarted), "saved" (saved; the follower isn't used for
+    // this network), "empty", "bad_json" (detail: the offset of the error), "write_failed",
+    // "start_failed" (detail: startError).
+    SLOT(void explorerApplyConfigJson(QString json))
+    // Delete the follower's store: explorerSettingsAnswered("reset_cache", code, detail), code
+    // "restarted", "deleted" (not restarted: the follower isn't used for this network),
+    // "no_config", "reset_failed" (detail: lez_core's code), "start_failed" (detail: startError).
+    SLOT(void explorerResetSequencerCache())
+    SLOT(void explorerLoadMoreBlocks())
+    // A page's data, answered by explorerPageLoaded(key, part, value) with the key given here:
+    // type "block" (param: the block id) and "tx" (param: the hash) answer part "value" (a map,
+    // {} when not found); "account" (param: the Base58 id) answers "value" and "txs" (its
+    // newest transactions first). An answer from a source that has since changed isn't sent.
+    SLOT(void explorerLoadPage(QString key, QString type, QString param))
+    // Every lookup the query could be (block number, block or tx hash, account), in parallel:
+    // explorerSearchAnswered(ticket, query, { blocks, transactions, accounts }), once.
+    SLOT(void explorerSearch(int ticket, QString query))
+
+    SIGNAL(explorerPageLoaded(QString key, QString part, QVariant value))
+    SIGNAL(explorerSearchAnswered(int ticket, QString query, QVariantMap results))
+    SIGNAL(explorerSettingsAnswered(QString action, QString code, qlonglong detail))
 }

@@ -49,6 +49,7 @@ ColumnLayout {
         // is built from it by the top view, the one place that does.
         readonly property bool keyKnown: /^[0-9a-f]{64}$/.test(d.info.commitment || "")
         readonly property bool onTestnet: root.networkKey === "testnet"
+        readonly property bool ownSequencer: root.networkKey === "local" || root.networkKey === "custom"
     }
 
     // One action: its number, what to do, then anything it needs.
@@ -141,10 +142,12 @@ ColumnLayout {
                     color: Theme.palette.warning
                     text: qsTr("No deposit channel is set for %1, so bridging in is off. Set it in Settings.").arg(root.networkName.length ? root.networkName : qsTr("this network"))
                 }
+                // Local and Custom have no Logos Blockchain of their own name: it is whichever
+                // one the sequencer posts to.
                 Hint {
                     visible: !d.onTestnet
                     color: Theme.palette.warning
-                    text: qsTr("This wallet is on %1: the node must be on the %1 Logos " + "Blockchain, or the bridge won't reach it.").arg(root.networkName.length ? root.networkName : qsTr("another network"))
+                    text: d.ownSequencer ? qsTr("This wallet is on %1: the node must be on the Logos Blockchain your sequencer posts to, or the bridge won't reach it.").arg(root.networkName.length ? root.networkName : qsTr("your own sequencer")) : qsTr("This wallet is on %1: the node must be on the %1 Logos " + "Blockchain, or the bridge won't reach it.").arg(root.networkName.length ? root.networkName : qsTr("another network"))
                 }
             }
         }

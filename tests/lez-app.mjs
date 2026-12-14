@@ -72,6 +72,25 @@ async function firstPublicAccount(app) {
   return id;
 }
 
+test("onboarding: a new wallet's recovery phrase stays full screen until it is acknowledged", async (app) => {
+  await until(app, "the view and its backend", async () =>
+    (await onView(app, "root.backend !== null && root.backend.isStartupResolved")) === true);
+  if ((await onView(app, "d.isWalletOpen")) === true) return; // made by an earlier run: nothing to see
+  await onView(app, `(function () {
+      logos.watch(root.backend.createNew("ui-test-passphrase", "${SEQUENCER}", ""), function () {}, function () {})
+      return true
+  })()`);
+  await until(app, "the wallet to open", async () => (await onView(app, "d.isWalletOpen")) === true, 120000);
+  // Open, but the way in (where the phrase is shown) is still on screen: no frame, no app tabs.
+  const before = JSON.parse(await onView(app, `JSON.stringify({ frame: root.frameShown, tabs: root.tabKeys })`));
+  expectEqual(before.frame, false, "the frame before the phrase is acknowledged");
+  expectEqual(before.tabs.join(","), "wallet,explorer", "the tabs before the phrase is acknowledged");
+  await onView(app, "(function () { d.updateStack(d.isWalletOpen); return true })()");
+  const after = JSON.parse(await onView(app, `JSON.stringify({ frame: root.frameShown, tab: root.currentTab })`));
+  expectEqual(after.frame, true, "the frame once the app is shown");
+  expectEqual(after.tab, "balance", "the tab once the app is shown");
+});
+
 test("networks: a custom sequencer has no deposit channel, and sync says why in words", async (app) => {
   await walletOpen(app);
   expectEqual(await onView(app, "root.backend.depositChannelId"), "", "the deposit channel");
@@ -105,6 +124,12 @@ test("settings: a malformed channel can't be saved; a valid one is kept and used
   expectEqual(await onNamed(app, "lezSettingsChannelSave", "enabled"), true, "Save with a valid channel");
   await onNamed(app, "lezSettingsChannelField", "root.depositChannelSaveRequested(d.typed)");
   await until(app, "the saved channel", async () => (await onView(app, "root.backend.depositChannelId")) === CHANNEL);
+  await until(app, "the Saved line", async () => (await onNamed(app, "lezSettingsChannelSaved", "visible")) === true);
+  const help = await onNamed(app, "lezSettingsChannel", "help");
+  if (/off until it is set/.test(help)) throw new Error(`help still says the channel is unset: ${help}`);
+  await onNamed(app, "lezSettingsChannelField", `channelField.text = "${"ab".repeat(32)}"`);
+  expectEqual(await onNamed(app, "lezSettingsChannelSaved", "visible"), false, "Saved after editing again");
+  await onNamed(app, "lezSettingsChannelField", `channelField.text = "${CHANNEL}"`);
 });
 
 test("bridge: with a channel, blockchain.bridge carries it and the account's name", async (app) => {

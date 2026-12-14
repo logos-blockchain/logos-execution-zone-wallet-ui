@@ -5,8 +5,9 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 
-// The unlocked LEZ app's wallet pages, one per tab: Accounts, Send, Bridge, Settings.
-// Each is a centred column, at most pageMaxWidth wide, as in the other wallet apps.
+// The unlocked LEZ app's wallet pages, one per tab: Accounts, Send, Bridge, Settings
+// (Explorer is the frame's own). Each is a centred column, at most pageMaxWidth wide, as in
+// the other wallet apps.
 Item {
     id: root
 
@@ -45,12 +46,21 @@ Item {
     property string channelId: ""
     // Why the last Save of a deposit channel in Settings didn't go through, "" if it did.
     property string channelSaveError: ""
+    // The backend confirmed the last Save of a deposit channel.
+    property bool channelSaved: false
     // Public accounts by account id (hex): { commitment, initialKey, onChain }, as the top view
     // learns them (ask with accountInfoWanted).
     property var accountInfo: ({})
     // How the last L1 → LEZ bridge request went, in words ("" for none yet).
     property string bridgeInNote: ""
     property bool bridgeInNoteIsError: false
+    // The Explorer's block in Settings: see SettingsView.
+    property string explorerIndexerUrl: ""
+    // The LEZ channel the Explorer follows, from the wallet's network (set by the top view).
+    property string explorerChannelId: ""
+    property string explorerConfigText: ""
+    property string explorerDefaultConfig: ""
+    property var explorerSettingsReply: ({})
 
     // --- outputs ---
     signal createPublicAccountRequested
@@ -69,6 +79,11 @@ Item {
     // Open the Blockchain app's Bridge with this public account as the recipient.
     // label: the account's name, which the Blockchain app shows as the recipient.
     signal bridgeInRequested(string accountIdHex, string label)
+    // Open a sent transaction, or a public account, in the Explorer tab.
+    signal viewTxInExplorerRequested(string txHash)
+    signal viewAccountInExplorerRequested(string accountIdBase58)
+    signal explorerSaveRequested(string json)
+    signal explorerResetCacheRequested()
     // A tab the page wants shown, e.g. Send from an account's page.
     signal tabRequested(string key)
     // Settings: the deposit channel for a network that isn't a preset (64 hex, or "" to clear).
@@ -115,6 +130,7 @@ Item {
                 onCreatePublicAccountRequested: root.createPublicAccountRequested()
                 onCreatePrivateAccountRequested: root.createPrivateAccountRequested()
                 onLabelRequested: (accountId, isPublic) => root.labelRequested(accountId, isPublic)
+                onViewAccountInExplorerRequested: id => root.viewAccountInExplorerRequested(id)
                 onAccountOpened: id => root.openAccountId = id
             }
             AccountPage {
@@ -130,6 +146,7 @@ Item {
                     sendPanel.preselect(id, isPublic);
                 }
                 onLabelRequested: (accountId, isPublic) => root.labelRequested(accountId, isPublic)
+                onViewInExplorerRequested: (id) => root.viewAccountInExplorerRequested(id)
             }
         }
 
@@ -173,6 +190,7 @@ Item {
                     transferResultIsError: root.transferResultIsError
                     transferPending: root.transferPending
                     transferProving: root.transferProving
+                    onViewInExplorerRequested: (h) => root.viewTxInExplorerRequested(h)
                 }
             }
         }
@@ -216,6 +234,7 @@ Item {
                     transferResultIsError: root.transferResultIsError
                     transferPending: root.transferPending
                     transferProving: root.transferProving
+                    onViewInExplorerRequested: (h) => root.viewTxInExplorerRequested(h)
                 }
             }
         }
@@ -240,9 +259,17 @@ Item {
                     networkName: root.networkName
                     channelId: root.channelId
                     channelSaveError: root.channelSaveError
+                    channelSaved: root.channelSaved
                     onDepositChannelSaveRequested: channelIdHex => root.depositChannelSaveRequested(channelIdHex)
                     sequencerAddr: root.sequencerAddr
                     storagePath: root.storagePath
+                    explorerIndexerUrl: root.explorerIndexerUrl
+                    explorerChannelId: root.explorerChannelId
+                    explorerConfigText: root.explorerConfigText
+                    explorerDefaultConfig: root.explorerDefaultConfig
+                    explorerSettingsReply: root.explorerSettingsReply
+                    onExplorerSaveRequested: (json) => root.explorerSaveRequested(json)
+                    onExplorerResetCacheRequested: root.explorerResetCacheRequested()
                 }
             }
         }

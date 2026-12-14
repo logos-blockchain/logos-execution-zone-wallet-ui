@@ -8,6 +8,7 @@
 #include "rep_LEZWalletBackend_source.h"
 
 #include "LEZAccountFilterModel.h"
+#include "explorer/ExplorerService.h"
 #include "LEZWalletAccountModel.h"
 
 class LogosAPI;
@@ -57,6 +58,12 @@ public slots:
     bool checkLabelAvailable(QString label) override;
     QString addLabel(QString label, QString accountIdHex, bool isPublic) override;
 
+    // Explorer tab: forwarded to m_explorer, answered by its signals.
+    void explorerApplyConfigJson(QString json) override;
+    void explorerResetSequencerCache() override;
+    void explorerLoadMoreBlocks() override;
+    void explorerLoadPage(QString key, QString type, QString param) override;
+    void explorerSearch(int ticket, QString query) override;
 
 private slots:
     void syncNextChunk();
@@ -64,6 +71,8 @@ private slots:
 private:
     void persistConfigPath(const QString& path);
     void persistStoragePath(const QString& path);
+    void forwardExplorerState();
+    ExplorerService* m_explorer = nullptr;
     void resolveStartup(int attempt);
     void lookForDefaultWallet();
     void clearSavedPaths();
@@ -83,6 +92,7 @@ private:
     void refreshSequencerAddr();
     // The channel the person set for a sequencer that isn't a preset, "" if none.
     QString savedDepositChannel(const QString& sequencerAddr) const;
+    ExplorerService::Network explorerNetworkFor(const QString& sequencerAddr) const;
     void saveDepositChannel(const QString& sequencerAddr, const QString& channelIdHex);
     void saveWallet();
     void finishOpeningWallet();

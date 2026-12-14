@@ -658,7 +658,7 @@ Item {
                         wrapMode: Text.WordWrap
                         text: d.estimating ? qsTr("Estimating…")
                             : d.feeLepta.length > 0 ? qsTr("≈ %1").arg(Units.format(d.feeLepta))
-                            : root.transferPending ? qsTr("Worked out again once this send is done.")
+                            : root.transferPending ? qsTr("The fee is estimated again after this send.")
                             : d.sendEnabled ? "" : qsTr("Shown once To and Amount are filled in.")
                         visible: text.length > 0
                         color: d.feeLepta.length > 0 && !d.estimating && !d.refreshing ? Theme.palette.text
