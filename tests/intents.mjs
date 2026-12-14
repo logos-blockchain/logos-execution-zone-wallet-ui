@@ -201,8 +201,45 @@ test("intents: basecamp.apps.launch goes to Basecamp from the backend", async (a
 });
 
 // lez_core makes it offline; the sequencer (localhost) needn't answer. It opens once made.
+// A request that comes before the wallet is open waits for it. The view shows it as soon as the
+// wallet reads as open, as after an unlock, so by then the network and its deposit channel are
+// known: on testnet the wallet's first reads take seconds, and the request was refused for want
+// of a channel. The wallet is made here, on Local, with a channel.
+test("intents: lez.choose_deposit_account asked before the wallet is open is shown once it opens", async (app) => {
+  await wallet(app, `(function () {
+    const seen = Qt.createQmlObject('import QtQuick; QtObject { objectName: "lezTestAtOpen"; property string atOpen: "" }', root, "lezTestAtOpen")
+    root.backend.isWalletOpenChanged.connect(seen, function () {
+      if (!root.backend.isWalletOpen || seen.atOpen !== "") return
+      seen.atOpen = JSON.stringify({ network: root.backend.networkKey, channel: root.backend.depositChannelId })
+      d.updateStack(true)
+    })
+    return true
+  })()`);
+  await probe(app, `backend.ask("lez.choose_deposit_account", "{}")`);
+  await choose(app, "lez.choose_deposit_account", APP);
+  await app.waitFor(async () => {
+    if (await wallet(app, "root.backend.depositRequest") === "") throw new Error("not taken yet");
+  }, { timeout: 20000, interval: 250, description: "the request, held" });
+  expectEqual(await wallet(app, "receiveDepositDialog.visible"), false, "the dialog with no wallet open");
+
+  await wallet(app, `root.backend.createNew("ui-tests-passphrase", root.backend.localhostUrl, "${CHANNEL}"), true`);
+  let atOpen = "";
+  await app.waitFor(async () => {
+    atOpen = await named(app, "lezTestAtOpen", "atOpen");
+    if (!atOpen) throw new Error("not open yet");
+  }, { timeout: 180000, interval: 500, description: "the wallet made and open" });
+  const s = JSON.parse(atOpen);
+  expectEqual(s.network, "local", "the network when the wallet read as open");
+  expectEqual(s.channel, CHANNEL, "the deposit channel when the wallet read as open");
+  await app.waitFor(async () => {
+    if (await wallet(app, "receiveDepositDialog.visible") !== true)
+      throw new Error(`not shown; the probe: ${await probe(app, "backend.outcome")}`);
+  }, { timeout: 20000, interval: 250, description: "the Receive a deposit dialog" });
+  await named(app, "receiveDepositCancel", "clicked()");
+  expectEqual((await probeAnswer(app)).outcome, "error: cancelled", "the probe's outcome");
+});
+
 test("intents: a new wallet, with a public account", async (app) => {
-  await wallet(app, `root.backend.createNew("ui-tests-passphrase", root.backend.localhostUrl, ""), true`);
   await app.waitFor(async () => {
     if (await wallet(app, "root.backend.isWalletOpen && root.publicAccountModel.rowCount() > 0") !== true)
       throw new Error("no open wallet with a public account");

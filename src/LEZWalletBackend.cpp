@@ -410,6 +410,10 @@ QVariantList LEZWalletBackend::buildEnrichedAccountList()
 
 void LEZWalletBackend::finishOpeningWallet()
 {
+    // The network and its deposit channel before the wallet reads as open: a deposit request
+    // waiting for it is shown then, and refused if no channel is known yet. The reads below
+    // ask the sequencer, seconds on testnet.
+    refreshSequencerAddr();
     setNeedsPassword(false);
     setIsWalletOpen(true);
     if (!m_pollTimer) {
@@ -427,7 +431,6 @@ void LEZWalletBackend::finishOpeningWallet()
         m_accountModel->replaceFromVariantList(buildEnrichedAccountList());
         fetchAndUpdateBlockHeights();
         startChunkedSync();
-        refreshSequencerAddr();
     });
 }
 
