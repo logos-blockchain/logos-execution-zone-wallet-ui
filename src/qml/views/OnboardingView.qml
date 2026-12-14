@@ -236,7 +236,7 @@ ColumnLayout {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 4
+                        Layout.preferredHeight: 4
                         radius: 2
                         color: railStep.index <= d.stepIndex ? Theme.palette.primary
                                                              : Theme.palette.border
