@@ -42,7 +42,8 @@ function startErrorText(code) {
 //   tone     "ok", "busy" or "error"
 //   nodeOffline  the follower's node isn't answering: offer the Blockchain app
 //   readable the chain can be read (search is on)
-//   homeState / homeError  the legacy words the home page's empty list still takes
+//   empty    the Home page's empty list: no reason of its own (the status bar has it), so
+//            the two never disagree
 function describe(status, source, height, network) {
     const s = status || {}
     const state = s.state === undefined ? State.Waiting : Number(s.state)
@@ -54,7 +55,7 @@ function describe(status, source, height, network) {
     const nodeOffline = (node === Node.NotRunning || node === Node.AppNotOpen) && state !== State.UpToDate
     const r = { chip: "", title: "", line: "", tone: "busy", nodeOffline: nodeOffline,
                 readable: state === State.Syncing || state === State.UpToDate || state === State.Stalled,
-                homeState: "Starting", homeError: "" }
+                empty: qsTr("No blocks to show.") }
 
     if (nodeOffline && node === Node.AppNotOpen) {
         r.chip = qsTr("Node offline")
@@ -76,67 +77,66 @@ function describe(status, source, height, network) {
         r.line = qsTr("The Blockchain app's node is on chain %1; this wallet is on %2, so the Explorer can't read it. Switch the node's network in the Blockchain app.")
                  .arg(String(s.nodeChainId || "")).arg(network)
         r.tone = "error"
-        r.homeState = "Error"
         return r
     }
+    // Waiting, Starting and Syncing: no blocks yet, and none missing. Through your node the
+    // list fills only once it has caught up.
+    const reading = qsTr("Blocks appear here once the Explorer has caught up with the chain. The first time takes a few minutes.")
     switch (state) {
     case State.Waiting:
         r.chip = qsTr("Waiting")
         r.line = qsTr("Waiting for the wallet's network.")
+        r.empty = reading
         break
     case State.Unavailable:
         r.chip = qsTr("Not available")
         r.line = qsTr("The Explorer isn't available for %1 yet: it needs the network's channel, which you can set in Settings.").arg(network)
-        r.homeState = "Stopped"
         break
     case State.Starting:
         r.chip = qsTr("Starting")
         r.line = qsTr("Starting the Explorer…")
+        r.empty = reading
         break
     case State.Syncing:
         r.chip = target > 0 ? qsTr("Syncing %1%").arg(percent) : qsTr("Syncing")
         r.line = target > 0 ? qsTr("Syncing with the chain · %1%").arg(percent)
                : block > 0 ? qsTr("Syncing with the chain · block %1").arg(block)
                : qsTr("Syncing with the chain")
-        r.homeState = "Syncing"
+        r.empty = reading
         break
     case State.UpToDate:
         r.chip = qsTr("Up to date")
         r.line = block > 0 ? qsTr("Up to date · block %1").arg(block) : qsTr("Up to date · no blocks yet")
         r.tone = "ok"
-        r.homeState = "CaughtUp"
+        // With a height, the blocks are on their way: "yet" would be wrong.
+        r.empty = block > 0 ? qsTr("No blocks to show.") : qsTr("No blocks yet.")
         break
     case State.Stalled:
         r.chip = qsTr("Stalled")
         r.line = block > 0 ? qsTr("Stalled at block %1. Blocks up to there can still be browsed.").arg(block)
                            : qsTr("Stalled. The blocks read so far can still be browsed.")
         r.tone = "error"
-        r.homeState = "Stalled"
         break
     case State.Stopped:
         r.chip = qsTr("Not running")
         r.line = qsTr("The Explorer isn't running.")
         r.tone = "error"
-        r.homeState = "Stopped"
         break
     case State.StartFailed:
         r.chip = qsTr("Not running")
         r.title = qsTr("The Explorer didn't start")
         r.line = startErrorText(Number(s.startError || 0))
         r.tone = "error"
-        r.homeState = "Stopped"
         break
     case State.Unreachable:
         r.chip = qsTr("Not answering")
         r.line = qsTr("%1's indexer isn't answering. The Explorer tries again on its own.").arg(network)
         r.tone = "error"
-        r.homeState = "Error"
         break
     default:
         r.chip = qsTr("Error")
         r.line = qsTr("The Explorer's status can't be read.")
         r.tone = "error"
-        r.homeState = "Error"
         break
     }
     return r

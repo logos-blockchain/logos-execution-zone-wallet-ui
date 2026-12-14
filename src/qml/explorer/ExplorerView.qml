@@ -22,7 +22,7 @@ Rectangle {
     // "Connected" once the chain can be read: search waits for it.
     property string connectionStatus: ""
     // The Explorer's status in words (ExplorerStatus.describe): { chip, title, line, tone,
-    // nodeOffline, readable, homeState, homeError }.
+    // nodeOffline, readable, empty }.
     property var status: ({})
     // The network the Explorer reads and from where, e.g. "Devnet · the network's indexer".
     property string sourceLine: ""
@@ -94,11 +94,6 @@ Rectangle {
         // The shown page's data, once the top view has answered for this page.
         readonly property var answer: root.pageData && root.pageData.key === d.shown.key
                                     ? root.pageData : ({})
-
-        // The home page's empty list still words itself from these.
-        readonly property string syncState: root.status.homeState || ""
-        readonly property string syncError: root.status.homeError || ""
-        readonly property bool nodeUnreachable: root.status.nodeOffline === true
 
         // The search waited for: { ticket, query, inPlace, histIndex, fromKey }, or null.
         property var pendingSearch: null
@@ -186,9 +181,7 @@ Rectangle {
         id: homePage
         HomePage {
             recentBlocks: root.recentBlocks
-            syncState: d.syncState
-            syncError: d.syncError
-            nodeUnreachable: d.nodeUnreachable
+            emptyText: root.status.empty || ""
             onBlockOpened: (blockId) => root.navigateBlock(blockId)
             onLoadMoreRequested: root.loadMoreRequested()
         }

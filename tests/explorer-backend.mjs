@@ -71,6 +71,39 @@ test("explorer: a network without a channel has no source, and says so in words"
   expectEqual(await onExplorer(app, "root.connectionStatus"), "", "search, with nothing to read");
 });
 
+// The Home page's empty list used to word itself from a legacy state of its own: under "The
+// Explorer isn't available for Custom yet…" it said "No sequencer running. Open Settings to
+// configure and start it." It now takes describe()'s `empty`, which leaves the reason to the
+// status bar.
+test("explorer: the Home page's empty list never contradicts the status bar", async (app) => {
+  await explorerOnCustom(app);
+  await until(app, "the source", async () => (await onView(app, "root.backend.explorerSource")) === 3);
+  const message = async () => evalOn(app, "objectName", "lezExplorerEmpty", "visible ? message : ''");
+  await until(app, "the empty list", async () => (await message()) !== "");
+  expectEqual(await message(), await onView(app, "root.explorerWords.empty"), "the empty list's words");
+  expectEqual(await message(), "No blocks to show.", "the empty list on a network with no source");
+  // Every state and node answer: no sequencer words and no reason of its own.
+  const all = JSON.parse(await onView(app, `(function () {
+      const out = []
+      for (let state = 0; state < 10; ++state)
+          for (let node = 0; node < 5; ++node)
+              out.push(ExplorerStatus.describe({ state: state, node: node, startError: 1, nodeChainId: "devnet-x" }, 1, 0, "Testnet").empty)
+      return JSON.stringify(out)
+  })()`));
+  expectEqual(all.length, 50, "the cases");
+  for (const empty of all)
+    if (!/^(No blocks to show\.|No blocks yet\.|Blocks appear here once the Explorer has caught up with the chain\. The first time takes a few minutes\.)$/.test(empty))
+      throw new Error(`empty list: ${JSON.stringify(empty)}`);
+  const words = (state, node, height = 0) =>
+    onView(app, `ExplorerStatus.describe({ state: ${state}, node: ${node} }, 1, ${height}, "Testnet").empty`);
+  expectEqual(await words(3, 0), "Blocks appear here once the Explorer has caught up with the chain. The first time takes a few minutes.", "syncing");
+  expectEqual(await words(4, 0), "No blocks yet.", "up to date at no height");
+  expectEqual(await words(4, 0, 12), "No blocks to show.", "up to date, the blocks not read yet");
+  expectEqual(await words(5, 0), "No blocks to show.", "stalled");
+  expectEqual(await words(6, 0), "No blocks to show.", "stopped");
+  expectEqual(await words(3, 3), "No blocks to show.", "syncing with the node offline");
+});
+
 test("explorer: the node check asks the Blockchain app's module, and says when it isn't open", async (app) => {
   await explorerOnCustom(app);
   // A channel for this sequencer: the Explorer follows it through the Blockchain node.

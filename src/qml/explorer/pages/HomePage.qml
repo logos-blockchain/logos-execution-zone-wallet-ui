@@ -12,46 +12,12 @@ Item {
 
     // --- inputs ---
     property var recentBlocks: []
-    // The ingestion phase and error (explorerSyncStatus): the status strip itself is the
-    // Explorer's; this is only what the empty list needs to word itself.
-    property string syncState: ""
-    property string syncError: ""
-    property bool nodeUnreachable: false
+    // The empty list's words, from ExplorerStatus.describe: the status bar above says why.
+    property string emptyText: ""
 
     // --- outputs ---
     signal blockOpened(var blockId)
     signal loadMoreRequested()
-
-    QtObject {
-        id: d
-
-        // A Stopped state with an error means auto-start failed; plain Stopped means the
-        // sequencer simply isn't running.
-        readonly property bool startFailed: page.syncState === "Stopped" && page.syncError !== ""
-
-        // The empty list's message, for the phase it is in.
-        readonly property string emptyText: {
-            // "Open Settings" is the wrong instruction when the config is fine and the node
-            // simply isn't up.
-            if (page.nodeUnreachable)
-                return qsTr("Waiting for the blockchain node.\nStart it and indexing resumes on its own.")
-            if (page.syncState === "Error")
-                return (page.syncError !== "" ? qsTr("Sequencer error: %1").arg(page.syncError) : qsTr("Sequencer error."))
-                     + "\n" + qsTr("Open Settings to reconfigure and restart.")
-            if (page.syncState === "Stalled")
-                return (page.syncError !== "" ? qsTr("Sequencer stalled: %1").arg(page.syncError)
-                                              : qsTr("Sequencer stalled on an invalid block."))
-                     + "\n" + qsTr("Indexed blocks up to the stall are still browsable.")
-            if (d.startFailed)
-                return qsTr("Sequencer failed to start: %1").arg(page.syncError)
-                     + "\n" + qsTr("Open Settings to fix the configuration.")
-            if (page.syncState === "Syncing" || page.syncState === "Starting" || page.syncState === "")
-                return qsTr("Reading the LEZ chain from your node.\nBlocks appear when it catches up; the first time takes a few minutes.")
-            if (page.syncState === "CaughtUp")
-                return qsTr("No blocks indexed yet.")
-            return qsTr("No sequencer running.\nOpen Settings to configure and start it.")
-        }
-    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -110,7 +76,7 @@ Item {
                 objectName: "lezExplorerEmpty"
                 anchors.fill: parent
                 visible: blockList.count === 0
-                message: d.emptyText
+                message: page.emptyText || qsTr("No blocks to show.")
             }
         }
     }
