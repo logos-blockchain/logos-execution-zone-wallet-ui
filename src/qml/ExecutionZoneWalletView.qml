@@ -6,6 +6,7 @@ import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Layouts
 import "views"
 import "popups"
 import "explorer"
@@ -13,6 +14,7 @@ import "explorer/ExplorerStatus.js" as ExplorerStatus
 
 Rectangle {
     id: root
+    objectName: "lezWalletRoot"
 
     readonly property var backend: logos.module("lez_wallet_ui")
     readonly property var accountModel: logos.model("lez_wallet_ui", "accountModel")
@@ -592,8 +594,7 @@ Rectangle {
     property string currentTab: "wallet"
     // The header's chips: the network, then the wallet and the Explorer, which sync
     // separately (the wallet against the network, the Explorer through the local Blockchain
-    // node). Beside the title, or under the subtitle when the window is too narrow for all three.
-    readonly property bool narrow: width < 760
+    // node). Beside the title, or under it when the header is too narrow for both.
     readonly property var explorerStatus: root.backend && root.backend.explorerSyncStatus
                                           ? root.backend.explorerSyncStatus : ({})
     readonly property int explorerSource: root.backend ? root.backend.explorerSource : 0
@@ -701,22 +702,6 @@ Rectangle {
                   ? qsTr("The Explorer reads %1 from %2.").arg(root.explorerNetworkName).arg(ExplorerStatus.sourceText(root.explorerSource))
                   : qsTr("The Explorer is waiting for the wallet's network.")
         }
-    }
-
-    // The three chips in a row beside the title, or wrapping under it on a narrow window.
-    component StatusChips: RowLayout {
-        property string tag: ""
-        spacing: Theme.spacing.small
-        NetworkChip { objectName: "lezNetworkChip" + parent.tag }
-        WalletChip { objectName: "lezWalletChip" + parent.tag }
-        ExplorerChip { objectName: "lezExplorerChip" + parent.tag }
-    }
-    component StatusChipsFlow: Flow {
-        property string tag: ""
-        spacing: Theme.spacing.small
-        NetworkChip { objectName: "lezNetworkChip" + parent.tag }
-        WalletChip { objectName: "lezWalletChip" + parent.tag }
-        ExplorerChip { objectName: "lezExplorerChip" + parent.tag }
     }
 
     // ---- The Explorer's calls ----------------------------------------------
@@ -864,16 +849,18 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.leftMargin: Theme.spacing.xlarge
-        anchors.rightMargin: Theme.spacing.xlarge
+        anchors.leftMargin: Theme.pageMargin(root.width)
+        anchors.rightMargin: Theme.pageMargin(root.width)
         anchors.topMargin: Theme.spacing.large
         spacing: Theme.spacing.medium
 
-        RowLayout {
+        // Title row as in the other wallet apps: the name and its help, a line under it, and the
+        // chips at the end; under it, wrapping, when the subtitle would no longer fit beside them.
+        LogosItemLayout {
             Layout.fillWidth: true
-            spacing: Theme.spacing.medium
+            spacing: Theme.spacing.small
+            minimumContentWidth: appSubtitle.implicitWidth
 
-            // Title row as in the other wallet apps: the name and its help, a line under it.
             ColumnLayout {
                 spacing: Theme.spacing.tiny
                 RowLayout {
@@ -894,30 +881,24 @@ Rectangle {
                                    + "to you, and transfers between them are proved on this computer. "
                                    + "The Explorer needs no wallet: it reads the chain from your node.")
                     }
+                    Item { Layout.fillWidth: true }
                 }
                 LogosText {
+                    id: appSubtitle
                     objectName: "lezAppSubtitle"
+                    Layout.fillWidth: true
                     text: qsTr("Your LEZ accounts, transfers and the chain.")
+                    wrapMode: Text.WordWrap
                     color: Theme.palette.textSecondary
                     font.pixelSize: Theme.typography.secondaryText
                 }
             }
 
-            Item { Layout.fillWidth: true }
-
-            // The chips, as in the other wallet apps: beside the title, or under the
-            // subtitle on a narrow window.
-            StatusChips {
-                Layout.alignment: Qt.AlignVCenter
-                visible: !root.narrow
-            }
-        }
-
-        // On a narrow window the chips get their own row under the title, and wrap.
-        StatusChipsFlow {
-            tag: "Narrow"
-            Layout.fillWidth: true
-            visible: root.narrow
+            meta: [
+                NetworkChip { objectName: "lezNetworkChip" },
+                WalletChip { objectName: "lezWalletChip" },
+                ExplorerChip { objectName: "lezExplorerChip" }
+            ]
         }
 
         LogosTabBar {

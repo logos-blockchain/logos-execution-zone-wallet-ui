@@ -45,7 +45,7 @@ LogosDialog {
 
     modal: true
     dim: true
-    padding: Theme.spacing.large
+    title: qsTr("Add name")
     // No dismissal while a save is in flight — mirrors the disabled Cancel/Save
     // buttons below, so a stale response can't land on a dialog the user thinks
     // they already closed.
@@ -80,16 +80,8 @@ LogosDialog {
         }
     }
 
-    contentItem: ColumnLayout {
-        width: 320
+    body: ColumnLayout {
         spacing: Theme.spacing.large
-
-        LogosText {
-            text: qsTr("Add name")
-            font.pixelSize: Theme.typography.titleText
-            font.weight: Theme.typography.weightBold
-            color: Theme.palette.text
-        }
 
         LogosTextField {
             id: labelField
@@ -122,26 +114,22 @@ LogosDialog {
             visible: root.saveError.length > 0
             text: root.saveError
         }
+    }
 
-        RowLayout {
-            Layout.topMargin: Theme.spacing.medium
-            spacing: Theme.spacing.medium
-            Layout.fillWidth: true
-            Item { Layout.fillWidth: true }
-            LogosButton {
-                text: qsTr("Cancel")
-                enabled: !root.saving
-                onClicked: root.close()
-            }
-            LogosButton {
-                text: root.saving ? qsTr("Saving…") : qsTr("Save")
-                enabled: root.saveEnabled && !root.saving
-                onClicked: {
-                    root.saving = true
-                    root.saveError = ""
-                    root.saveRequested(root.accountId, root.isPublic, root.trimmedText)
-                }
+    rightActions: [
+        LogosButton {
+            text: qsTr("Cancel")
+            enabled: !root.saving
+            onClicked: root.close()
+        },
+        LogosButton {
+            text: root.saving ? qsTr("Saving…") : qsTr("Save")
+            enabled: root.saveEnabled && !root.saving
+            onClicked: {
+                root.saving = true
+                root.saveError = ""
+                root.saveRequested(root.accountId, root.isPublic, root.trimmedText)
             }
         }
-    }
+    ]
 }

@@ -77,6 +77,14 @@ nix run              # standalone app with wallet module
 nix develop          # enter development shell
 ```
 
+### Tests
+
+`nix run .#ui-tests` runs `tests/*.mjs` against the app in Basecamp, among them
+`tests/narrow-width.mjs`: at a phone's width (the 290 px the app gets in a 390 px window)
+every screen and dialog fits, and every dialog, menu and select opens as a bottom sheet.
+CI lints the QML against the design system of the oldest Basecamp the app supports
+(0.4.1), and fails on any finding.
+
 ## Module Structure
 
 ```

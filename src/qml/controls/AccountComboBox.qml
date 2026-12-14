@@ -101,9 +101,12 @@ LogosComboBox {
 
     onCountChanged: Qt.callLater(root.autoPick)
 
+    // The dropdown at most 300 tall. Not as a sheet: that one has a handle's strip and a bottom
+    // margin of its own, which a height of the rows alone would leave no room for the rows in.
     Binding {
         target: root.popupItem
         property: "implicitHeight"
+        when: !root.sheet
         value: Math.min(root.popupListView.contentHeight + 2, 300)
     }
 

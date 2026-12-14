@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Layouts
 import Logos.Icons
 import "../Base58.js" as Base58
 import "../Format.js" as Format
@@ -22,9 +23,6 @@ Rectangle {
     property string balance: ""
     property bool isPublic: true
     property string keysJson: ""
-    // Too narrow for the name and the balance on one line.
-    readonly property bool narrow: width < 360
-
     signal labelRequested(string accountId, bool isPublic)
     signal viewInExplorerRequested(string accountIdBase58)
     // A click on the row itself (not on one of its buttons): open the account's page.
@@ -70,68 +68,67 @@ Rectangle {
             Layout.preferredWidth: 1
             spacing: Theme.spacing.tiny
 
-            RowLayout {
+            // The name and the balance on one line; the balance under the name when the name
+            // would otherwise be squeezed to "Acc…".
+            LogosItemLayout {
                 Layout.fillWidth: true
                 spacing: Theme.spacing.small
-                LogosText {
-                    id: nameText
-                    objectName: "lezAccountName"
-                    // Its own width; it elides only when the row truly runs out of room
-                    // (a long name), never because a spacer took half of it.
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.preferredWidth: Math.ceil(implicitWidth)
-                    Layout.maximumWidth: Math.ceil(implicitWidth)
-                    text: root.name || qsTr("Account %1").arg(Format.shortenHead(root.address))
-                    textFormat: Text.PlainText
-                    font.bold: true
-                    elide: Text.ElideRight
-                    HoverHandler {
-                        id: nameHover
+                minimumContentWidth: Math.min(nameRow.implicitWidth, 240)
+
+                RowLayout {
+                    id: nameRow
+                    spacing: Theme.spacing.small
+                    LogosText {
+                        id: nameText
+                        objectName: "lezAccountName"
+                        // Its own width; it elides only when the row truly runs out of room
+                        // (a long name), never because a spacer took half of it.
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: Math.ceil(implicitWidth)
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
+                        text: root.name || qsTr("Account %1").arg(Format.shortenHead(root.address))
+                        textFormat: Text.PlainText
+                        font.bold: true
+                        elide: Text.ElideRight
+                        HoverHandler {
+                            id: nameHover
+                        }
+                        LogosToolTip {
+                            visible: nameText.truncated && nameHover.hovered
+                            text: nameText.text
+                        }
                     }
-                    LogosToolTip {
-                        visible: nameText.truncated && nameHover.hovered
-                        text: nameText.text
+                    // Only an unnamed account: the core adds labels and can't rename or remove
+                    // one, so a second save would append a name rather than change it.
+                    LogosIconButton {
+                        id: editNameButton
+                        objectName: "lezEditNameButton"
+                        Accessible.name: qsTr("Name this account")
+                        visible: !root.name
+                        flat: true
+                        size: Theme.size.controlXSmall
+                        iconSize: Theme.size.iconSmall
+                        iconSource: Qt.resolvedUrl("../icons/edit.svg")
+                        iconColor: hovered ? Theme.palette.text : Theme.palette.textTertiary
+                        onClicked: root.labelRequested(root.accountId, root.isPublic)
+                        LogosToolTip {
+                            text: qsTr("Name this account")
+                            visible: editNameButton.hovered
+                            delay: 400
+                        }
+                    }
+                    Item {
+                        Layout.fillWidth: true
                     }
                 }
-                // Only an unnamed account: the core adds labels and can't rename or remove one,
-                // so a second save would append a name rather than change it.
-                LogosIconButton {
-                    id: editNameButton
-                    objectName: "lezEditNameButton"
-                    Accessible.name: qsTr("Name this account")
-                    visible: !root.name
-                    flat: true
-                    size: Theme.size.controlXSmall
-                    iconSize: Theme.size.iconSmall
-                    iconSource: Qt.resolvedUrl("../icons/edit.svg")
-                    iconColor: hovered ? Theme.palette.text : Theme.palette.textTertiary
-                    onClicked: root.labelRequested(root.accountId, root.isPublic)
-                    LogosToolTip {
-                        text: qsTr("Name this account")
-                        visible: editNameButton.hovered
-                        delay: 400
-                    }
-                }
-                Item {
-                    Layout.fillWidth: true
-                }
-                LogosText {
+
+                meta: LogosText {
                     objectName: "lezAccountBalance"
-                    visible: !root.narrow
                     text: root.balance.length > 0 ? Units.format(root.balance) : "—"
                     textFormat: Text.PlainText
                     color: Theme.palette.primary
                 }
-            }
-
-            // Narrow: the balance on its own line, so the name isn't squeezed to "Acc…".
-            LogosText {
-                objectName: "lezAccountBalanceNarrow"
-                visible: root.narrow
-                text: root.balance.length > 0 ? Units.format(root.balance) : "—"
-                textFormat: Text.PlainText
-                color: Theme.palette.primary
             }
 
             RowLayout {
@@ -144,8 +141,13 @@ Rectangle {
                 }
                 LogosText {
                     objectName: "lezAccountAddress"
+                    // Its own width; it elides only when a phone-wide row runs out of room.
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
                     text: Format.shortenMiddle(root.address)
                     textFormat: Text.PlainText
+                    elide: Text.ElideRight
                     font.pixelSize: Theme.typography.secondaryText
                 }
                 LogosCopyButton {

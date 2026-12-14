@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Layouts
 
 // One option in an either/or choice, as a card rather than a radio button. The
 // routes through setup differ in what they commit the user to, not just in a
@@ -44,24 +45,28 @@ LogosFrame {
                 Layout.fillWidth: true
                 spacing: 4
 
-                RowLayout {
+                // The title and its badge right after it; the badge under the title when both
+                // don't fit.
+                LogosItemLayout {
                     Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
                     spacing: Theme.spacing.small
+                    minimumContentWidth: titleText.implicitWidth
 
                     LogosText {
+                        id: titleText
                         text: root.title
+                        wrapMode: Text.WordWrap
                         color: Theme.palette.text
                         font.pixelSize: Theme.typography.primaryText
                         font.weight: Theme.typography.weightBold
                     }
 
-                    LogosBadge {
+                    meta: LogosBadge {
                         visible: root.badge.length > 0
                         text: root.badge
                         color: Theme.palette.success
                     }
-
-                    Item { Layout.fillWidth: true }
                 }
 
                 LogosText {

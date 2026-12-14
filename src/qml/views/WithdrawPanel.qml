@@ -133,13 +133,13 @@ ColumnLayout {
             error: d.pickedKey.length === 0 && d.typedKey.length > 0 && !d.toValid ? qsTr("A Logos Blockchain public key is 64 hex characters.") : ""
 
             // The field and Choose in Blockchain app side by side, as Send's To and My
-            // accounts; stacked when there isn't room for both.
-            GridLayout {
+            // accounts; the button under the field, full width, when the field would be too
+            // narrow beside it.
+            LogosItemLayout {
                 id: toRow
                 Layout.fillWidth: true
-                columns: width < 380 ? 1 : 2
-                columnSpacing: Theme.spacing.small
-                rowSpacing: Theme.spacing.small
+                spacing: Theme.spacing.small
+                minimumContentWidth: 240
 
                 LogosTextField {
                     id: toField
@@ -166,9 +166,9 @@ ColumnLayout {
 
                 // Ask the Blockchain app for one of the user's own accounts
                 // (blockchain.receive_address) instead of pasting a key.
-                LogosButton {
+                meta: LogosButton {
                     objectName: "withdrawChooseAccount"
-                    Layout.fillWidth: toRow.columns === 1
+                    Layout.fillWidth: true
                     text: qsTr("Choose in Blockchain app")
                     onClicked: d.chooseInBlockchainApp()
                 }

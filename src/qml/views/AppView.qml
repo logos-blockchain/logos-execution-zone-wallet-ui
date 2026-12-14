@@ -165,7 +165,7 @@ Item {
                 id: sendColumn
                 x: Math.round((sendScroll.availableWidth - width) / 2)
                 y: Theme.spacing.large
-                width: Math.min(root.pageMaxWidth, sendScroll.availableWidth - 2 * Theme.spacing.xlarge)
+                width: Math.min(root.pageMaxWidth, sendScroll.availableWidth - 2 * Theme.pageMargin(sendScroll.availableWidth))
                 spacing: Theme.spacing.medium
 
                 TransferTypesPanel {
@@ -211,7 +211,7 @@ Item {
                 id: bridgeColumn
                 x: Math.round((bridgeScroll.availableWidth - width) / 2)
                 y: Theme.spacing.large
-                width: Math.min(root.pageMaxWidth, bridgeScroll.availableWidth - 2 * Theme.spacing.xlarge)
+                width: Math.min(root.pageMaxWidth, bridgeScroll.availableWidth - 2 * Theme.pageMargin(bridgeScroll.availableWidth))
                 spacing: Theme.spacing.medium
 
                 BridgePanel {
@@ -256,7 +256,7 @@ Item {
                 id: settingsColumn
                 x: Math.round((settingsScroll.availableWidth - width) / 2)
                 y: Theme.spacing.large
-                width: Math.min(root.pageMaxWidth, settingsScroll.availableWidth - 2 * Theme.spacing.xlarge)
+                width: Math.min(root.pageMaxWidth, settingsScroll.availableWidth - 2 * Theme.pageMargin(settingsScroll.availableWidth))
 
                 SettingsView {
                     Layout.fillWidth: true

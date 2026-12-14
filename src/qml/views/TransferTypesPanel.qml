@@ -486,13 +486,13 @@ Item {
                           + "them. A private account's address can't be paid.")
                    : ""
 
-            // The field and My accounts side by side; stacked when there isn't room for both.
-            GridLayout {
+            // The field and My accounts side by side; the button under the field, full width,
+            // when the field would be too narrow beside it.
+            LogosItemLayout {
                 id: toRow
                 Layout.fillWidth: true
-                columns: width < 380 ? 1 : 2
-                columnSpacing: Theme.spacing.small
-                rowSpacing: Theme.spacing.small
+                spacing: Theme.spacing.small
+                minimumContentWidth: 240
 
                 LogosTextField {
                     id: toField
@@ -519,10 +519,10 @@ Item {
                     }
                 }
 
-                LogosButton {
+                meta: LogosButton {
                     id: myAccountsButton
                     objectName: "lezSendMyAccounts"
-                    Layout.fillWidth: toRow.columns === 1
+                    Layout.fillWidth: true
                     text: qsTr("My accounts")
                     enabled: d.ownChoices > 0
                     onClicked: ownAccountsMenu.popupUnder(toField)
@@ -532,8 +532,10 @@ Item {
             // Your accounts that can receive this type, without the one sending.
             LogosMenu {
                 id: ownAccountsMenu
-                // As wide as the field it opens under, so the addresses have room.
-                width: toField.width
+                objectName: "lezSendMyAccountsMenu"
+                // As wide as the field it opens under, so the addresses have room; a sheet spans
+                // the window on its own.
+                onAboutToShow: if (!sheet) width = toField.width
                 Instantiator {
                     id: ownAccounts
                     model: d.toPrivate ? root.privateAccountModel : root.publicAccountModel
@@ -820,17 +822,23 @@ Item {
         }
 
         LogosButton {
+            id: sendButton
             objectName: "lezSendButton"
             Layout.fillWidth: true
+            TextMetrics {
+                id: longProofText
+                font: sendButton.font
+                text: qsTr("Generating proof… %1. It can take several minutes.").arg("00:00")
+            }
             // Off and saying so from the press until there is a result to show.
             text: !root.transferPending ? qsTr("Send")
                   : root.transferProving
-                    // Shorter on a narrow window, so the clock isn't cut off.
+                    // The shorter words when the longer don't fit, so the clock isn't cut off.
                     // Measured 3:25 and 5:44 on the same machine (2026-12-04): no promise of a
                     // range, the clock shows it's moving.
-                    ? (width < 420 ? qsTr("Generating proof… %1")
-                                   : qsTr("Generating proof… %1. It can take several minutes."))
-                      .arg(d.clock(d.pendingSeconds))
+                    ? (longProofText.advanceWidth + leftPadding + rightPadding <= width
+                       ? qsTr("Generating proof… %1. It can take several minutes.")
+                       : qsTr("Generating proof… %1")).arg(d.clock(d.pendingSeconds))
                     : qsTr("Sending…")
             font.pixelSize: Theme.typography.secondaryText
             // Off until the fee is calculated, and while it shows a problem.

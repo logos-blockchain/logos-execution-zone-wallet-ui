@@ -95,20 +95,52 @@ jobs:
         if: runner.os == 'Linux'
         run: bash tests/run-unit.sh
 
-      # QML is copied into the package rather than compiled, so a syntax error or
-      # an unresolvable type is invisible to the build and only surfaces when the
-      # view loads. qmllint reads it statically.
-      - name: Lint QML
+      # QML is copied into the package rather than compiled, so a syntax error, an
+      # unresolvable type or a property the design system doesn't have is invisible to the
+      # build and only surfaces when the view loads. qmllint reads it statically, against the
+      # design system of the oldest Basecamp the app supports (a property newer than it fails
+      # to load there) and the Qt the builder pins. Any finding fails.
+      - name: Find the design-system revision Basecamp 0.4.1 ships and the logos-nix the builder pins
+        if: runner.os == 'Linux'
+        id: ds
+        shell: bash
+        env:
+          # The oldest Basecamp the app supports: the Explorer's list rows use subtitleElide,
+          # which the design system of 0.4.0 doesn't have.
+          BASECAMP: "0.4.1"
+        run: |
+          set -euo pipefail
+          rev=$(curl -fsSL "https://raw.githubusercontent.com/logos-co/logos-basecamp/$BASECAMP/flake.lock" \
+                | jq -r '.nodes as $n | $n[$n[.root].inputs["logos-design-system"]].locked.rev')
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no design-system pin in Basecamp $BASECAMP's flake.lock ($rev)"; exit 1; }
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          nix=$(jq -r '.nodes as $n | ($n[.root].inputs["logos-module-builder"]) as $b
+                       | $n[$n[$b].inputs["logos-nix"]].locked.rev' flake.lock)
+          [[ "$nix" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no logos-nix pin in flake.lock ($nix)"; exit 1; }
+          echo "QT=github:logos-co/logos-nix/$nix" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        if: runner.os == 'Linux'
+        with:
+          repository: logos-co/logos-design-system
+          ref: ${{ steps.ds.outputs.rev }}
+          path: .ci/logos-design-system
+
+      - name: Lint QML against that design system
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          nix shell nixpkgs#qt6.qtdeclarative -c bash -eu -c '
-            qtqml="$(dirname "$(command -v qmllint)")/../lib/qt-6/qml"
-            fail=0
-            while IFS= read -r f; do
-              out="$(qmllint -I "$qtqml" "$f" 2>&1 |
-                     grep -Ei "\[syntax\]|is not a type" || true)"
-              if [ -n "$out" ]; then echo "::error file=$f::$out"; fail=1; fi
-            done < <(find src/qml -name "*.qml")
-            exit $fail
+          # shellcheck disable=SC2016  # the $(...) below is for the inner bash -c
+          nix shell "$QT#qt6.qtdeclarative" -c bash -eu -c '
+            qtqml="$(dirname "$(dirname "$(readlink -f "$(command -v qmllint)")")")/lib/qt-6/qml"
+            # A positive control: an unknown type fails the lint, so a pass means a clean one.
+            printf "import QtQuick\nNoSuchType {}\n" > /tmp/bad.qml
+            if qmllint --max-warnings 0 -I "$qtqml" /tmp/bad.qml > /dev/null 2>&1; then
+              echo "::error::qmllint no longer fails on an unknown type"; exit 1
+            fi
+            # By its exit code: a load error is printed as a "Warning" too. `--unqualified info`:
+            # `logos` is injected by the host.
+            qmllint --max-warnings 0 --unqualified info -I "$qtqml" -I .ci/logos-design-system/src/qml \
+                    -I src/qml $(find src/qml -name "*.qml" | sort)
           '

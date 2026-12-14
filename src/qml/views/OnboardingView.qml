@@ -5,6 +5,7 @@ import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Layouts
 
 // First-run setup: the welcome screen, then a stepped wizard
 ColumnLayout {
@@ -187,8 +188,8 @@ ColumnLayout {
 
     ColumnLayout {
         Layout.fillWidth: true
-        Layout.leftMargin: Theme.spacing.xlarge
-        Layout.rightMargin: Theme.spacing.xlarge
+        Layout.leftMargin: Theme.pageMargin(root.width)
+        Layout.rightMargin: Theme.pageMargin(root.width)
         Layout.topMargin: Theme.spacing.xlarge
         visible: d.step !== "welcome"
         spacing: Theme.spacing.large
@@ -264,8 +265,8 @@ ColumnLayout {
 
         Layout.fillWidth: true
         Layout.fillHeight: true
-        Layout.leftMargin: Theme.spacing.xlarge
-        Layout.rightMargin: Theme.spacing.xlarge
+        Layout.leftMargin: Theme.pageMargin(root.width)
+        Layout.rightMargin: Theme.pageMargin(root.width)
         Layout.topMargin: Theme.spacing.large
         visible: d.step !== "welcome"
         contentWidth: availableWidth
@@ -323,50 +324,54 @@ ColumnLayout {
         }
     }
 
-    // ---- Footer ------------------------------------------------------------
+    // ---- Footer ----------------------------------------------------------
+    // Back at the start, the main button at the end with the hint beside it; stacked, the main
+    // one last, when they don't fit side by side.
 
-    RowLayout {
+    LogosButtonRow {
+        id: footer
         Layout.fillWidth: true
-        Layout.margins: Theme.spacing.xlarge
+        Layout.leftMargin: Theme.pageMargin(root.width)
+        Layout.rightMargin: Theme.pageMargin(root.width)
+        Layout.topMargin: Theme.spacing.xlarge
+        Layout.bottomMargin: Theme.spacing.xlarge
         visible: d.step !== "welcome"
-        spacing: Theme.spacing.medium
+        stackOnPhone: false
 
-        // Not on the keys step: the wallet already exists by then, so there is
-        // nothing behind it to go back to.
-        LogosButton {
-            objectName: "lezOnboardingBackButton"
-            visible: d.step !== "keys"
-            enabled: !root.busy
-            text: qsTr("Back")
-            font.pixelSize: Theme.typography.secondaryText
-            onClicked: d.back()
-        }
-
-        Item { Layout.fillWidth: true }
-
-        // The one thing a disabled button cannot say for itself. It wraps rather than push
-        // the buttons past the window's edge.
-        LogosText {
-            objectName: "lezOnboardingAdvanceHint"
-            Layout.fillWidth: true
-            Layout.maximumWidth: implicitWidth
-            visible: d.advanceHint.length > 0
-            text: d.advanceHint
-            wrapMode: Text.WordWrap
-            horizontalAlignment: Text.AlignRight
-            color: Theme.palette.textTertiary
-            font.pixelSize: Theme.typography.secondaryText
-        }
-
-        LogosButton {
-            objectName: "lezOnboardingAdvanceButton"
-            variant: LogosButton.Variant.Primary
-            Layout.preferredHeight: 44
-            Layout.minimumWidth: 160
-            enabled: d.canAdvance
-            text: d.advanceText
-            font.pixelSize: Theme.typography.secondaryText
-            onClicked: d.advance()
-        }
+        leftActions: [
+            // Not on the keys step: the wallet already exists by then, so there is
+            // nothing behind it to go back to.
+            LogosButton {
+                objectName: "lezOnboardingBackButton"
+                visible: d.step !== "keys"
+                enabled: !root.busy
+                text: qsTr("Back")
+                font.pixelSize: Theme.typography.secondaryText
+                onClicked: d.back()
+            }
+        ]
+        rightActions: [
+            // The one thing a disabled button cannot say for itself.
+            LogosText {
+                objectName: "lezOnboardingAdvanceHint"
+                visible: d.advanceHint.length > 0
+                text: d.advanceHint
+                wrapMode: Text.WordWrap
+                horizontalAlignment: footer.stacked ? Text.AlignHCenter : Text.AlignRight
+                color: Theme.palette.textTertiary
+                font.pixelSize: Theme.typography.secondaryText
+                Layout.alignment: Qt.AlignVCenter
+            },
+            LogosButton {
+                objectName: "lezOnboardingAdvanceButton"
+                variant: LogosButton.Variant.Primary
+                Layout.preferredHeight: 44
+                Layout.minimumWidth: 160
+                enabled: d.canAdvance
+                text: d.advanceText
+                font.pixelSize: Theme.typography.secondaryText
+                onClicked: d.advance()
+            }
+        ]
     }
 }
