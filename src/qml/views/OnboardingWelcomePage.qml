@@ -59,7 +59,7 @@ Item {
         radius: Theme.spacing.radiusXlarge
         color: Theme.palette.backgroundElevated
         border.color: Theme.palette.border
-        border.width: 1
+        border.width: Theme.size.borderWidth
     }
 
     ColumnLayout {

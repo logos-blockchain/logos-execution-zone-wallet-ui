@@ -25,6 +25,8 @@ LogosDialog {
 
     // Set when the dialog closes because an answer was sent, so closing doesn't also decline.
     property bool answered: false
+    // From the start of the close to its end: the slide out of a sheet, the fade of a dialog.
+    property bool closing: false
 
     function finish() {
         root.answered = true
@@ -49,30 +51,32 @@ LogosDialog {
 
     modal: true
     dim: true
-    padding: Theme.spacing.large
     closePolicy: root.busy ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
     anchors.centerIn: parent
-    width: Math.min(440, parent ? parent.width - 2 * Theme.spacing.large : 440)
+    preferredWidth: 440
+    title: qsTr("Receive a deposit")
 
-    onOpened: {
+    onAboutToShow: {
         root.answered = false
+        root.closing = false
         root.busy = false
         root.errorText = ""
         if (accountCombo.count > 0 && accountCombo.currentIndex < 0)
             accountCombo.currentIndex = 0
     }
-    onClosed: if (!root.answered) root.declined()
+    // Declined as the close starts (Cancel, Esc, a press outside, a phone's drag), not once it has
+    // finished: a newer request that comes meanwhile is not the one declined.
+    onAboutToHide: {
+        root.closing = true
+        if (root.answered) return
+        root.answered = true
+        root.declined()
+    }
+    onClosed: root.closing = false
 
-    contentItem: ColumnLayout {
+    body: ColumnLayout {
         objectName: "receiveDepositDialog"
         spacing: Theme.spacing.large
-
-        LogosText {
-            text: qsTr("Receive a deposit")
-            font.pixelSize: Theme.typography.titleText
-            font.weight: Theme.typography.weightBold
-            color: Theme.palette.text
-        }
 
         LogosText {
             Layout.fillWidth: true
@@ -118,28 +122,24 @@ LogosDialog {
             visible: root.errorText.length > 0
             text: root.errorText
         }
+    }
 
-        RowLayout {
-            Layout.topMargin: Theme.spacing.medium
-            Layout.fillWidth: true
-            spacing: Theme.spacing.medium
-            Item { Layout.fillWidth: true }
-            LogosButton {
-                objectName: "receiveDepositCancel"
-                text: qsTr("Cancel")
-                enabled: !root.busy
-                onClicked: root.close()
-            }
-            LogosButton {
-                objectName: "receiveDepositConfirm"
-                text: root.busy ? qsTr("Preparing…") : qsTr("Use this account")
-                enabled: !root.busy && root.accountCount > 0 && (accountCombo.currentValue || "").length > 0
-                onClicked: {
-                    root.busy = true
-                    root.errorText = ""
-                    root.accountChosen(accountCombo.currentValue ?? "")
-                }
+    rightActions: [
+        LogosButton {
+            objectName: "receiveDepositCancel"
+            text: qsTr("Cancel")
+            enabled: !root.busy
+            onClicked: root.close()
+        },
+        LogosButton {
+            objectName: "receiveDepositConfirm"
+            text: root.busy ? qsTr("Preparing…") : qsTr("Use this account")
+            enabled: !root.busy && root.accountCount > 0 && (accountCombo.currentValue || "").length > 0
+            onClicked: {
+                root.busy = true
+                root.errorText = ""
+                root.accountChosen(accountCombo.currentValue ?? "")
             }
         }
-    }
+    ]
 }

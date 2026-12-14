@@ -28,6 +28,8 @@ ColumnLayout {
     property string networkKey: ""
     property string networkName: ""
     property bool transferPending: false
+    // The Blockchain app's answer to LEZ → L1's Choose in Blockchain app.
+    property var receiveAddressAnswer: null
     // Which direction is open, so a result shows only under the one that sent it.
     readonly property string formKey: "bridge:" + directionBar.currentIndex
 
@@ -35,6 +37,7 @@ ColumnLayout {
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
     signal accountInfoWanted(string accountIdHex)
     signal bridgeInRequested(string accountIdHex, string label)
+    signal receiveAddressRequested()
 
     QtObject {
         id: d
@@ -72,7 +75,9 @@ ColumnLayout {
         visible: directionBar.currentIndex === 0
         publicAccountModel: root.publicAccountModel
         transferPending: root.transferPending
+        receiveAddressAnswer: root.receiveAddressAnswer
         onBridgeWithdrawRequested: (fromId, pk, amount) => root.bridgeWithdrawRequested(fromId, pk, amount)
+        onReceiveAddressRequested: root.receiveAddressRequested()
     }
 
     // Made the first time L1 → LEZ is opened, not when the dashboard loads: it asks for the

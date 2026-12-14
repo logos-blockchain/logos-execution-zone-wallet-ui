@@ -88,11 +88,18 @@ ExplorerService::~ExplorerService() {
 }
 
 QString ExplorerService::defaultConfig() const {
-    return defaultSequencerConfig(m_network.channelId.isEmpty() ? QString::fromLatin1(LEZ_TESTNET_CHANNEL_ID)
-                                                                : m_network.channelId);
+    return defaultSequencerConfig(m_network.channelId.isEmpty() ? m_defaultChannelId : m_network.channelId);
+}
+
+void ExplorerService::attach(LogosModules* modules, const QString& dataDir, const QString& defaultChannelId) {
+    m_modules = modules;
+    m_dataDir = dataDir;
+    m_defaultChannelId = defaultChannelId;
+    m_configFilePath.clear();
 }
 
 void ExplorerService::start() {
+    migrateLegacyConfig();
     // The saved config, or on first launch the default, so the editor shows what the follower
     // will use.
     QString saved = readConfigFile();
@@ -1081,21 +1088,51 @@ void ExplorerService::probeNode() {
 
 namespace {
 // Where the edited config is kept and the follower started from, so the view never deals with
-// paths.
-QString resolveConfigFilePath() {
-    QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+// paths: the module's data folder.
+QString resolveConfigFilePath(const QString& dataDir) {
+    QString dir = dataDir;
+    if (dir.isEmpty()) {
+        dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    }
     if (dir.isEmpty()) {
         dir = QDir::tempPath();
     }
     return QDir(dir).filePath(QStringLiteral("sequencer_config.json"));
 }
+
+// Where the backend kept it while it ran in ui-host: that process's AppLocalDataLocation,
+// "Logos/ui-host".
+QString legacyConfigFilePath() {
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    if (base.isEmpty()) {
+        return {};
+    }
+    return QDir(base).filePath(QStringLiteral("Logos/ui-host/sequencer_config.json"));
+}
 } // namespace
 
 QString ExplorerService::configFilePath() {
     if (m_configFilePath.isEmpty()) {
-        m_configFilePath = resolveConfigFilePath();
+        m_configFilePath = resolveConfigFilePath(m_dataDir);
     }
     return m_configFilePath;
+}
+
+void ExplorerService::migrateLegacyConfig() {
+    const QString path = configFilePath();
+    const QString legacy = legacyConfigFilePath();
+    // Not through a link: only the file the old backend wrote.
+    if (m_dataDir.isEmpty() || QFile::exists(path) || legacy.isEmpty() || !QFileInfo(legacy).isFile()
+        || QFileInfo(legacy).isSymLink()) {
+        return;
+    }
+    // Copied, not moved: an older version still reads the old one.
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    if (QFile::copy(legacy, path)) {
+        qInfo().noquote() << "lez_wallet_ui: the Explorer's saved config was copied from" << legacy;
+    } else {
+        qWarning().noquote() << "lez_wallet_ui: could not copy the Explorer's saved config from" << legacy;
+    }
 }
 
 bool ExplorerService::writeConfigFile(const QString& json) {
@@ -1113,7 +1150,7 @@ bool ExplorerService::writeConfigFile(const QString& json) {
 }
 
 QString ExplorerService::readConfigFile() const {
-    QFile file(m_configFilePath.isEmpty() ? resolveConfigFilePath() : m_configFilePath);
+    QFile file(m_configFilePath.isEmpty() ? resolveConfigFilePath(m_dataDir) : m_configFilePath);
     if (!file.exists() || !file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return {};
     }

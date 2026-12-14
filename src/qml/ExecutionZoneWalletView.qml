@@ -6,14 +6,15 @@ import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Layouts
 import "views"
 import "popups"
-import "Base58.js" as Base58
 import "explorer"
 import "explorer/ExplorerStatus.js" as ExplorerStatus
 
 Rectangle {
     id: root
+    objectName: "lezWalletRoot"
 
     readonly property var backend: logos.module("lez_wallet_ui")
     readonly property var accountModel: logos.model("lez_wallet_ui", "accountModel")
@@ -135,7 +136,7 @@ Rectangle {
         // The app itself is on screen: the wallet is open and its recovery phrase, if it was
         // just made, has been acknowledged. Until then the way in stays full screen.
         readonly property bool appShown: currentComponent === mainView
-        onAppShownChanged: receiveDeposit.show()
+        onAppShownChanged: depositPrompt.sync()
 
         function updateStack(walletOpen) {
             const target = !isStartupResolved ? loadingView
@@ -168,8 +169,9 @@ Rectangle {
     // A notice raised at startup (saved files gone, a wallet that can't be read) can come before
     // the view is connected: show what the backend holds once it is ready.
     onReadyChanged: {
-        receiveDeposit.show()
+        depositPrompt.sync()
         if (!ready) return
+        asks.attach(root.backend.askOutcomes)
         d.updateStack(d.isWalletOpen)
         d.showNotice(LogosNotice.Error, root.backend.notice)
     }
@@ -322,31 +324,75 @@ Rectangle {
         }
     }
 
-    // The deposit code and where it goes, for a public account: the answer to
-    // lez.choose_deposit_account and the request blockchain.bridge carries, one shape both ways.
-    // null until the account's key commitment is known. The channel ships with the release
-    // (metadata.json's lez_testnet preset); on another sequencer it is unknown and left out
-    // rather than guessed.
-    function depositTargetOf(accountIdHex, commitment) {
-        if (!/^[0-9a-f]{64}$/.test(commitment)) return null
-        // No channel, no target: a deposit without one goes wherever the Blockchain app's
-        // own channel points, which on any network but its own never arrives here.
-        const channel = root.backend ? root.backend.depositChannelId : ""
-        if (!/^[0-9a-f]{64}$/.test(channel)) return null
-        const target = {
-            account_id: Base58.encode(accountIdHex),
-            account_id_hex: accountIdHex,
-            key_commitment_hex: commitment,
-            deposit_code: deposit.code(commitment)
+    // What the backend's asks came to (askOutcomes): it asks other apps through intents_module,
+    // from the person's click; the words are here. The backend keeps the last outcome of each
+    // intent, counted, so what ended while the view wasn't connected shows once it is again.
+    QtObject {
+        id: asks
+
+        // The backend whose outcomes these are, and how many of each intent's were shown.
+        property string instance: ""
+        property var shown: ({})
+        // Connected before: then an outcome the backend holds may be new to this view.
+        property bool connectedBefore: false
+
+        // The view is connected. The first time, what the backend holds is from before this view,
+        // and isn't shown; after that, what ended meanwhile is.
+        function attach(held) {
+            if (connectedBefore) {
+                sync(held)
+                return
+            }
+            connectedBefore = true
+            instance = (held && held.instance) || ""
+            const counts = {}
+            for (const intent in (held || {}))
+                if (intent !== "instance") counts[intent] = held[intent].n || 0
+            shown = counts
         }
-        target.channel_id = channel
-        if (root.backend && root.backend.sequencerAddr.length > 0)
-            target.sequencer = root.backend.sequencerAddr
-        return target
+
+        // Each outcome the view hasn't shown. A backend that came back counts from 1 again.
+        function sync(held) {
+            if (!held) return
+            if ((held.instance || "") !== instance) {
+                instance = held.instance || ""
+                shown = {}
+            }
+            const counts = Object.assign({}, shown)
+            for (const intent in held) {
+                const o = held[intent]
+                if (intent === "instance" || !o || (o.n || 0) <= (counts[intent] || 0)) continue
+                counts[intent] = o.n
+                shown = counts
+                show(intent, o.outcome, o.data || {})
+            }
+        }
+
+        function show(intent, outcome, data) {
+            if (intent === "blockchain.bridge") {
+                bridgeIn.answered(outcome)
+            } else if (intent === "blockchain.receive_address") {
+                root.receiveAddressAnswer = { n: (root.receiveAddressAnswer ? root.receiveAddressAnswer.n : 0) + 1,
+                                              outcome: outcome, address: data.address || "", label: data.label || "" }
+            } else if (intent === "basecamp.apps.launch") {
+                console.log("[lez] basecamp.apps.launch blockchain_ui:", outcome)
+            }
+        }
     }
 
+    Connections {
+        target: root.backend
+        enabled: root.backend !== null && root.ready
+        function onAskOutcomesChanged() { asks.sync(root.backend.askOutcomes) }
+    }
+
+    // LEZ → L1's "Choose in Blockchain app" (blockchain.receive_address): {n, outcome, address,
+    // label}, n counting the answers.
+    property var receiveAddressAnswer: null
+
     // L1 → LEZ from the Bridge tab: opens the Blockchain app's Bridge with this account as the
-    // recipient. The outcome goes back to the tab as a note.
+    // recipient (blockchain.bridge, asked by the backend with the account's deposit code). The
+    // outcome goes back to the tab as a note.
     QtObject {
         id: bridgeIn
 
@@ -358,46 +404,32 @@ Rectangle {
             bridgeIn.noteIsError = isError
         }
 
-        // What blockchain.bridge carries for this account: depositTargetOf's fields and the
-        // account's name as `label`; null while the key or the channel is unknown.
-        function targetFor(accountIdHex, label) {
-            const entry = accountInfoStore.entries[accountIdHex]
-            const target = root.depositTargetOf(accountIdHex, entry ? entry.commitment : "")
-            if (target && label && label.length > 0)
-                target.label = label
-            return target
-        }
-
         // label: the account's name, which the Blockchain app shows for the recipient instead
         // of a raw id.
         function request(accountIdHex, label) {
             bridgeIn.setNote("", false)
-            if (typeof logos.request !== "function") {
-                bridgeIn.setNote(qsTr("This Basecamp can't ask other apps."), true)
-                return
-            }
-            const target = bridgeIn.targetFor(accountIdHex, label)
-            if (!target) {
+            if (root.backend)
+                root.backend.askBridge(accountIdHex, label)
+        }
+
+        function answered(outcome) {
+            if (outcome === "ok")
+                bridgeIn.setNote(qsTr("Opened in the Blockchain app: choose the amount there and confirm."), false)
+            else if (outcome === "cancelled")
+                bridgeIn.setNote(qsTr("Cancelled."), false)
+            else if (outcome === "no_target")
                 bridgeIn.setNote(qsTr("Couldn't read this account's key or the deposit channel yet. Try again in a moment."), true)
-                return
-            }
-            logos.request("blockchain.bridge", target, function (res) {
-                if (res && res.ok)
-                    bridgeIn.setNote(qsTr("Opened in the Blockchain app: choose the amount there and confirm."), false)
-                else if (res && res.error === "cancelled")
-                    bridgeIn.setNote(qsTr("Cancelled."), false)
-                else if (res && res.error === "unavailable")
-                    bridgeIn.setNote(qsTr("The Blockchain app isn't installed. Install it from Package Manager, then try again."), true)
-                else
-                    bridgeIn.setNote(qsTr("The Blockchain app didn't open: %1").arg(res && res.error ? res.error : qsTr("no answer")), true)
-            })
+            else if (outcome === "unavailable")
+                bridgeIn.setNote(qsTr("The Blockchain app isn't installed. Install it from Package Manager, then try again."), true)
+            else if (outcome === "failed" || outcome === "timeout")
+                bridgeIn.setNote(qsTr("Couldn't reach the Blockchain app. It may still open; if not, try again."), true)
+            else
+                bridgeIn.setNote(qsTr("The Blockchain app didn't open: %1").arg(outcome), true)
         }
     }
 
-    // The one place a public account's deposit key is read and the deposit code built, for the
-    // Bridge tab (accountInfoStore) and for answering lez.choose_deposit_account: the key
-    // commitment from the backend, checked to be 64 hex characters, and base58 of
-    // 01 00 00 + it (LEZ's DepositMetadata).
+    // A public account's key commitment, checked to be 64 hex characters, for the Bridge tab
+    // (accountInfoStore). The backend reads it again for what it hands other apps.
     QtObject {
         id: deposit
 
@@ -413,137 +445,111 @@ Rectangle {
                 },
                 function (err) { onError(qsTr("Error: %1").arg(err)) })
         }
-
-        function code(commitment) {
-            return Base58.encode("010000" + commitment)
-        }
     }
 
-    // Another app asks where a deposit from the Logos Blockchain should land (lez.choose_deposit_account).
-    // The user picks a public account here; the answer carries its deposit code (the bridge
-    // metadata: base58 of 01 00 00 + the account's 32-byte key commitment) and, on the testnet,
-    // the channel this release ships with, so the requester never builds either. A request that arrives before
-    // the wallet is open waits until it is.
+    // Another app asks where a deposit from the Logos Blockchain should land
+    // (lez.choose_deposit_account). The backend holds the request (depositRequest, one at a time:
+    // a newer one replaces the one waiting) and answers it; the person picks a public account
+    // here, and the answer carries its deposit code and the network's deposit channel, so the
+    // requester never builds either. A request that arrives before the app is shown waits until
+    // it is; on a network without a deposit channel it is refused, and a notice says so.
     QtObject {
-        id: receiveDeposit
+        id: depositPrompt
 
-        objectName: "receiveDepositRequests"
+        objectName: "depositPrompt"
 
-        property string requestId: ""
-        property string requester: ""
-        property double receivedAt: 0
-        // Basecamp stops waiting for an answer 10 minutes after it hands a request to this app
-        // (IntentBroker's backstop) and tells the requester it timed out. A request older than
-        // that is dropped here too, so nobody is asked to answer an app that has given up.
-        property int deadlineMs: 10 * 60 * 1000
+        readonly property string request: root.backend ? root.backend.depositRequest : ""
+        readonly property string requester: root.backend ? root.backend.depositRequester : ""
+        // The request the dialog answers.
+        property string shown: ""
+        // The request the backend is asked about before the dialog opens for it.
+        property string presenting: ""
 
-        function expired() {
-            return requestId.length > 0 && Date.now() - receivedAt >= deadlineMs
-        }
+        onRequestChanged: sync()
 
-        // No respond(): Basecamp has already answered the requester.
-        function drop() {
-            requestId = ""
-            requester = ""
-            deadline.stop()
-            if (receiveDepositDialog.opened)
-                receiveDepositDialog.finish()     // closes without declining
-        }
-
-        // One request at a time: a newer one replaces the one waiting, which is told
-        // "cancelled". If the dialog is up it now answers the newer request, so it names that
-        // app; a key lookup still running for the older one is dropped when it returns
-        // (answer() keeps the id it was made for).
-        function receive(reqId, requesterName) {
-            if (requestId.length > 0)
-                logos.respond(requestId, false, undefined, "cancelled")
-            requestId = reqId
-            requester = requesterName || ""
-            receivedAt = Date.now()
-            deadline.restart()
-            if (receiveDepositDialog.opened)
-                receiveDepositDialog.retarget(requester)
-            else
-                show()
-        }
-
-        function show() {
-            if (expired()) { drop(); return }
-            if (requestId.length === 0 || !root.ready || !d.appShown || receiveDepositDialog.opened)
-                return
-            // The wallet is open but its network has no deposit channel: refuse rather than
-            // answer without one, and say where to set it.
-            if (!root.backend || root.backend.depositChannelId.length === 0) {
-                const asker = requester
-                finish(requestId, false, undefined, "unavailable")
-                d.showNotice(LogosNotice.Warning,
-                             qsTr("%1 asked for an account to deposit into, but no deposit channel is set for %2. Set it in Settings, then try again.")
-                                 .arg(asker.length > 0 ? asker : qsTr("An app"))
-                                 .arg(root.networkNameOf(root.networkKey) || qsTr("this network")))
+        function sync() {
+            // Up from open() on, sliding in included, until it starts to close.
+            const showing = receiveDepositDialog.visible && !receiveDepositDialog.closing
+            if (request.length === 0) {
+                // Answered, replaced and gone, given up on by intents_module, or the app closes.
+                if (showing)
+                    receiveDepositDialog.finish()     // closes without declining
+                shown = ""
                 return
             }
-            receiveDepositDialog.requesterName = requester
-            receiveDepositDialog.open()
-        }
-
-        // The channel the last accepted answer named, so a check can read what was sent.
-        property string answeredChannel: ""
-
-        // Answers reqId only if it is still the request on screen.
-        function finish(reqId, ok, data, error) {
-            if (reqId.length === 0 || reqId !== requestId) return
-            if (ok && data) answeredChannel = String(data.channel_id || "")
-            logos.respond(reqId, ok, data, error)
-            requestId = ""
-            deadline.stop()
+            if (showing) {
+                // A newer request took the dialog: it names that app now, and answers it.
+                if (shown !== request) {
+                    shown = request
+                    receiveDepositDialog.retarget(requester)
+                }
+                return
+            }
+            // Closing: shown once it has closed (onClosed), after its decline went out.
+            if (receiveDepositDialog.visible || !root.ready || !d.appShown || presenting === request)
+                return
+            // The network has no deposit channel: the backend refuses rather than answer without
+            // one, and this says where to set it.
+            const req = request
+            const asker = requester
+            presenting = req
+            logos.watch(root.backend.presentDepositRequest(req),
+                function (why) {
+                    if (presenting === req) presenting = ""
+                    if (why === "no_channel") {
+                        d.showNotice(LogosNotice.Warning,
+                                     qsTr("%1 asked for an account to deposit into, but no deposit channel is set for %2. Set it in Settings, then try again.")
+                                         .arg(asker.length > 0 ? asker : qsTr("An app"))
+                                         .arg(root.networkNameOf(root.networkKey) || qsTr("this network")))
+                        return
+                    }
+                    if (why !== "" || req !== request || receiveDepositDialog.visible)
+                        return
+                    shown = req
+                    receiveDepositDialog.requesterName = asker
+                    receiveDepositDialog.open()
+                },
+                function (err) {
+                    if (presenting === req) presenting = ""
+                    console.warn("presentDepositRequest failed:", err)
+                })
         }
 
         function answer(accountIdHex) {
-            const reqId = requestId                 // the request this pick was made for
-            deposit.lookup(accountIdHex,
-                function (commitment) {
-                    if (reqId !== requestId) return  // replaced or expired while the key was looked up
-                    const target = root.depositTargetOf(accountIdHex, commitment)
-                    if (!target) {
+            const req = shown
+            logos.watch(root.backend.answerDepositRequest(req, accountIdHex),
+                function (why) {
+                    if (req !== shown) return
+                    if (why === "")
+                        receiveDepositDialog.finish()
+                    else if (why === "key")
+                        receiveDepositDialog.fail(qsTr("Couldn't read this account's key. Is the account synced?"))
+                    else if (why === "no_channel")
                         receiveDepositDialog.fail(qsTr("No deposit channel is set for this network. Set it in Settings."))
-                        return
-                    }
-                    finish(reqId, true, target, "")
-                    receiveDepositDialog.finish()
+                    // "replaced": the request is gone, and sync() closes or retargets the dialog.
                 },
-                function (message) {
-                    if (reqId === requestId) receiveDepositDialog.fail(message)
-                })
+                function (err) { if (req === shown) receiveDepositDialog.fail(qsTr("Error: %1").arg(err)) })
         }
-    }
 
-    // Drops a request that reaches Basecamp's deadline, whether it is waiting for the wallet
-    // to open or on screen. show() checks the time too, for a timer delayed by a suspend.
-    Timer {
-        id: deadline
-        interval: receiveDeposit.deadlineMs
-        onTriggered: if (receiveDeposit.expired()) receiveDeposit.drop()
-    }
-
-    Connections {
-        target: logos
-        function onIntentRequested(requestId, intent, params, requesterName) {
-            if (intent === "lez.choose_deposit_account")
-                receiveDeposit.receive(requestId, requesterName)
+        function decline() {
+            if (shown.length > 0 && root.backend)
+                root.backend.declineDepositRequest(shown)
         }
     }
 
     // A request waiting for the wallet to open is shown once it is.
     Connections {
         target: d
-        function onIsWalletOpenChanged() { receiveDeposit.show() }
+        function onIsWalletOpenChanged() { depositPrompt.sync() }
     }
 
     ReceiveDepositDialog {
         id: receiveDepositDialog
         publicAccountModel: root.publicAccountModel
-        onAccountChosen: (accountIdHex) => receiveDeposit.answer(accountIdHex)
-        onDeclined: receiveDeposit.finish(receiveDeposit.requestId, false, undefined, "cancelled")
+        onAccountChosen: (accountIdHex) => depositPrompt.answer(accountIdHex)
+        onDeclined: depositPrompt.decline()
+        // A request that came while it closed.
+        onClosed: depositPrompt.sync()
     }
 
     SetLabelDialog {
@@ -636,8 +642,7 @@ Rectangle {
     property string currentTab: "wallet"
     // The header's chips: the network, then the wallet and the Explorer, which sync
     // separately (the wallet against the network, the Explorer through the local Blockchain
-    // node). Beside the title, or under the subtitle when the window is too narrow for all three.
-    readonly property bool narrow: width < 760
+    // node). Beside the title, or under it when the header is too narrow for both.
     readonly property var explorerStatus: root.backend && root.backend.explorerSyncStatus
                                           ? root.backend.explorerSyncStatus : ({})
     readonly property int explorerSource: root.backend ? root.backend.explorerSource : 0
@@ -747,22 +752,6 @@ Rectangle {
         }
     }
 
-    // The three chips in a row beside the title, or wrapping under it on a narrow window.
-    component StatusChips: RowLayout {
-        property string tag: ""
-        spacing: Theme.spacing.small
-        NetworkChip { objectName: "lezNetworkChip" + parent.tag }
-        WalletChip { objectName: "lezWalletChip" + parent.tag }
-        ExplorerChip { objectName: "lezExplorerChip" + parent.tag }
-    }
-    component StatusChipsFlow: Flow {
-        property string tag: ""
-        spacing: Theme.spacing.small
-        NetworkChip { objectName: "lezNetworkChip" + parent.tag }
-        WalletChip { objectName: "lezWalletChip" + parent.tag }
-        ExplorerChip { objectName: "lezExplorerChip" + parent.tag }
-    }
-
     // ---- The Explorer's calls ----------------------------------------------
     // The Explorer tab (ExplorerView) and its block in Settings take data and send signals;
     // every backend call and intent they need is made here, and the answers go back as data:
@@ -823,15 +812,10 @@ Rectangle {
                 root.backend.explorerLoadMoreBlocks()  // void slot: the blocks arrive in the PROP
         }
 
-        // Raise whoever can manage the node.
+        // Raise whoever can manage the node: the backend asks Basecamp (basecamp.apps.launch).
         function launchBlockchainApp() {
-            if (typeof logos === "undefined" || typeof logos.request !== "function")
-                return
-            // Declared under `uses` in metadata.json: Basecamp refuses an undeclared intent
-            // (not_declared) and the button then does nothing.
-            logos.request("basecamp.apps.launch", { app: "blockchain_ui" }, function (res) {
-                console.log("[lez] basecamp.apps.launch blockchain_ui:", JSON.stringify(res))
-            })
+            if (root.backend)
+                root.backend.askOpenBlockchainApp()
         }
 
         function reply(text, isError, savedJson) {
@@ -913,16 +897,18 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.leftMargin: Theme.spacing.xlarge
-        anchors.rightMargin: Theme.spacing.xlarge
+        anchors.leftMargin: Theme.pageMargin(root.width)
+        anchors.rightMargin: Theme.pageMargin(root.width)
         anchors.topMargin: Theme.spacing.large
         spacing: Theme.spacing.medium
 
-        RowLayout {
+        // Title row as in the other wallet apps: the name and its help, a line under it, and the
+        // chips at the end; under it, wrapping, when the subtitle would no longer fit beside them.
+        LogosItemLayout {
             Layout.fillWidth: true
-            spacing: Theme.spacing.medium
+            spacing: Theme.spacing.small
+            minimumContentWidth: appSubtitle.implicitWidth
 
-            // Title row as in the other wallet apps: the name and its help, a line under it.
             ColumnLayout {
                 spacing: Theme.spacing.tiny
                 RowLayout {
@@ -943,30 +929,24 @@ Rectangle {
                                    + "to you, and transfers between them are proved on this computer. "
                                    + "The Explorer needs no wallet: it reads the chain from your node.")
                     }
+                    Item { Layout.fillWidth: true }
                 }
                 LogosText {
+                    id: appSubtitle
                     objectName: "lezAppSubtitle"
+                    Layout.fillWidth: true
                     text: qsTr("Your LEZ accounts, transfers and the chain.")
+                    wrapMode: Text.WordWrap
                     color: Theme.palette.textSecondary
                     font.pixelSize: Theme.typography.secondaryText
                 }
             }
 
-            Item { Layout.fillWidth: true }
-
-            // The chips, as in the other wallet apps: beside the title, or under the
-            // subtitle on a narrow window.
-            StatusChips {
-                Layout.alignment: Qt.AlignVCenter
-                visible: !root.narrow
-            }
-        }
-
-        // On a narrow window the chips get their own row under the title, and wrap.
-        StatusChipsFlow {
-            tag: "Narrow"
-            Layout.fillWidth: true
-            visible: root.narrow
+            meta: [
+                NetworkChip { objectName: "lezNetworkChip" },
+                WalletChip { objectName: "lezWalletChip" },
+                ExplorerChip { objectName: "lezExplorerChip" }
+            ]
         }
 
         LogosTabBar {
@@ -1184,6 +1164,8 @@ Rectangle {
                 bridgeInNoteIsError: bridgeIn.noteIsError
                 onAccountInfoWanted: (accountIdHex) => accountInfoStore.want(accountIdHex)
                 onBridgeInRequested: (accountIdHex, label) => bridgeIn.request(accountIdHex, label)
+                receiveAddressAnswer: root.receiveAddressAnswer
+                onReceiveAddressRequested: { if (root.backend) root.backend.askReceiveAddress() }
                 syncProblem: root.syncProblemShown
 
                 creatingPublicAccount: d.creatingPublicAccount

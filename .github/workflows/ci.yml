@@ -32,22 +32,53 @@ jobs:
           name: logos-co
           authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
 
+      - name: The view neither asks nor answers an intent
+        # Intents go through the backend and intents_module (LEZWalletBackend::deliver, LezIntents),
+        # never Basecamp's QML path.
+        shell: bash
+        run: |
+          set -euo pipefail
+          pat='logos\.(request|respond)[[:space:]]*\(|onIntentRequested'
+          # Positive control first: a grep over a moved view passes by finding nothing.
+          printf 'logos.request("x", {})\nlogos.respond(id, true, ({}), "")\nfunction onIntentRequested(id) {}\n' > /tmp/bad.qml
+          [ "$(grep -cE "$pat" /tmp/bad.qml)" = 3 ] \
+            || { echo "::error::the tripwire no longer detects a QML intent"; exit 1; }
+          test -f src/qml/ExecutionZoneWalletView.qml
+          # grep exits 0 on a match and 1 on none; anything else is an error, not a clean view.
+          rc=0
+          grep -rnE --include='*.qml' --include='*.js' "$pat" src || rc=$?
+          case $rc in
+            0) echo "::error::the view asks or answers an intent above: do it in the backend, through intents_module."; exit 1 ;;
+            1) echo "NO_QML_INTENTS" ;;
+            *) echo "::error::grep failed ($rc), so the view wasn't checked"; exit 1 ;;
+          esac
+
       - name: Build module
         run: nix build -L
 
-      # This module ships as a shared library, so the linker accepts undefined
+      - name: Intents and the backend's own tests
+        if: runner.os == 'Linux'
+        run: |
+          nix build -L --no-link \
+            .#checks.x86_64-linux.intent-provider \
+            .#checks.x86_64-linux.deposit-requests \
+            .#checks.x86_64-linux.deposit-target \
+            .#checks.x86_64-linux.intent-replies \
+            .#checks.x86_64-linux.backend
+
+      # The backend ships as a shared library, so the linker accepts undefined
       # symbols and resolves them when the call is reached -- a declared-but-never
-      # -defined method links clean and then crashes ui-host at runtime. `nix build`
+      # -defined method links clean and then crashes the backend at runtime. `nix build`
       # cannot catch that, so check the artefact itself.
-      - name: Check the plugin has no unresolved symbols of its own
+      - name: Check the backend has no unresolved symbols of its own
         shell: bash
         run: |
           set -euo pipefail
           out="$(nix build --no-link --print-out-paths -L)"
-          plugin="$(find -L "$out" \( -name 'lez_wallet_ui_plugin.so' \
-                                   -o -name 'lez_wallet_ui_plugin.dylib' \) | head -1)"
+          plugin="$(find -L "$out" \( -name 'lez_wallet_ui_backend_plugin.so' \
+                                   -o -name 'lez_wallet_ui_backend_plugin.dylib' \) | head -1)"
           if [ -z "$plugin" ]; then
-            echo "::error::no lez_wallet_ui plugin found under $out"; exit 1
+            echo "::error::no lez_wallet_ui_backend plugin found under $out"; exit 1
           fi
           echo "Checking $plugin"
           undefined="$(nm -uC "$plugin" 2>/dev/null | grep -E 'LEZWallet' || true)"
@@ -58,20 +89,58 @@ jobs:
           fi
           echo "No unresolved LEZWallet* symbols."
 
-      # QML is copied into the package rather than compiled, so a syntax error or
-      # an unresolvable type is invisible to the build and only surfaces when the
-      # view loads. qmllint reads it statically.
-      - name: Lint QML
+      # The Explorer's plain functions and the network presets. The backend reads metadata.json's
+      # lez_networks at run time, so this is what refuses a malformed preset before a release.
+      - name: Unit tests
+        if: runner.os == 'Linux'
+        run: bash tests/run-unit.sh
+
+      # QML is copied into the package rather than compiled, so a syntax error, an
+      # unresolvable type or a property the design system doesn't have is invisible to the
+      # build and only surfaces when the view loads. qmllint reads it statically, against the
+      # design system of the oldest Basecamp the app supports (a property newer than it fails
+      # to load there) and the Qt the builder pins. Any finding fails.
+      - name: Find the design-system revision Basecamp 0.4.1 ships and the logos-nix the builder pins
+        if: runner.os == 'Linux'
+        id: ds
+        shell: bash
+        env:
+          # The oldest Basecamp the app supports: the Explorer's list rows use subtitleElide,
+          # which the design system of 0.4.0 doesn't have.
+          BASECAMP: "0.4.1"
+        run: |
+          set -euo pipefail
+          rev=$(curl -fsSL "https://raw.githubusercontent.com/logos-co/logos-basecamp/$BASECAMP/flake.lock" \
+                | jq -r '.nodes as $n | $n[$n[.root].inputs["logos-design-system"]].locked.rev')
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no design-system pin in Basecamp $BASECAMP's flake.lock ($rev)"; exit 1; }
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          nix=$(jq -r '.nodes as $n | ($n[.root].inputs["logos-module-builder"]) as $b
+                       | $n[$n[$b].inputs["logos-nix"]].locked.rev' flake.lock)
+          [[ "$nix" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no logos-nix pin in flake.lock ($nix)"; exit 1; }
+          echo "QT=github:logos-co/logos-nix/$nix" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        if: runner.os == 'Linux'
+        with:
+          repository: logos-co/logos-design-system
+          ref: ${{ steps.ds.outputs.rev }}
+          path: .ci/logos-design-system
+
+      - name: Lint QML against that design system
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          nix shell nixpkgs#qt6.qtdeclarative -c bash -eu -c '
-            qtqml="$(dirname "$(command -v qmllint)")/../lib/qt-6/qml"
-            fail=0
-            while IFS= read -r f; do
-              out="$(qmllint -I "$qtqml" "$f" 2>&1 |
-                     grep -Ei "\[syntax\]|is not a type" || true)"
-              if [ -n "$out" ]; then echo "::error file=$f::$out"; fail=1; fi
-            done < <(find src/qml -name "*.qml")
-            exit $fail
+          # shellcheck disable=SC2016  # the $(...) below is for the inner bash -c
+          nix shell "$QT#qt6.qtdeclarative" -c bash -eu -c '
+            qtqml="$(dirname "$(dirname "$(readlink -f "$(command -v qmllint)")")")/lib/qt-6/qml"
+            # A positive control: an unknown type fails the lint, so a pass means a clean one.
+            printf "import QtQuick\nNoSuchType {}\n" > /tmp/bad.qml
+            if qmllint --max-warnings 0 -I "$qtqml" /tmp/bad.qml > /dev/null 2>&1; then
+              echo "::error::qmllint no longer fails on an unknown type"; exit 1
+            fi
+            # By its exit code: a load error is printed as a "Warning" too. `--unqualified info`:
+            # `logos` is injected by the host.
+            qmllint --max-warnings 0 --unqualified info -I "$qtqml" -I .ci/logos-design-system/src/qml \
+                    -I src/qml $(find src/qml -name "*.qml" | sort)
           '

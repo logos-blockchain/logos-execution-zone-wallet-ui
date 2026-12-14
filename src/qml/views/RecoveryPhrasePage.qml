@@ -26,6 +26,23 @@ ColumnLayout {
 
     spacing: Theme.spacing.medium
 
+    QtObject {
+        id: d
+        // The longest numbered word: a column's narrowest.
+        readonly property real wordWidth: wordMetrics.advanceWidth + numberMetrics.advanceWidth + Theme.spacing.small
+    }
+    TextMetrics {
+        id: wordMetrics
+        font.pixelSize: Theme.typography.secondaryText
+        font.weight: Theme.typography.weightMedium
+        text: root.words.reduce(function (a, w) { return w.length > a.length ? w : a }, "")
+    }
+    TextMetrics {
+        id: numberMetrics
+        font.pixelSize: Theme.typography.secondaryText
+        text: "24."
+    }
+
     LogosText {
         text: qsTr("View and save your keys")
         color: Theme.palette.text
@@ -47,8 +64,10 @@ ColumnLayout {
     LogosFrame {
         Layout.fillWidth: true
 
+        // Four columns of words, fewer when the frame is too narrow for four.
+        // Its own width: given the frame's, its columns would spread across it.
         GridLayout {
-            columns: 4
+            columns: Math.max(1, Math.min(4, Math.floor((parent.width + columnSpacing) / (d.wordWidth + columnSpacing))))
             columnSpacing: Theme.spacing.medium
             rowSpacing: Theme.spacing.small
 
@@ -98,6 +117,7 @@ ColumnLayout {
     LogosCheckbox {
         id: savedCheckBox
         objectName: "lezPhraseAcknowledgeCheckbox"
+        Layout.fillWidth: true
         text: qsTr("I've written down my recovery phrase and stored it safely")
         font.pixelSize: Theme.typography.secondaryText
     }

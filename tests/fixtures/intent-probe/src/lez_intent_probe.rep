@@ -1,0 +1,16 @@
+// Test fixture: asks intents_module for an intent and publishes what came back.
+class LezIntentProbe
+{
+    // `paramsJson` is a JSON object.
+    SLOT(void ask(QString intent, QString paramsJson))
+    // The latest request's outcome: "asking", "waiting", "ok", "error: <code>" or "refused: <why>",
+    // and the data an "ok" carried (JSON).
+    PROP(QString outcome="" READONLY)
+    PROP(QString resultJson="" READONLY)
+
+    // As a provider of what the LEZ app asks for (blockchain.bridge, blockchain.receive_address):
+    // the latest delivery, { n, intent, params, requester } (n counts them), and what the next one
+    // is answered: error "" is ok with `dataJson`, `hold` nothing at all, else that error.
+    PROP(QString deliveredJson="" READONLY)
+    SLOT(void answerWith(QString error, QString dataJson))
+}

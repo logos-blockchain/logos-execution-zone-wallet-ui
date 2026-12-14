@@ -139,7 +139,7 @@ Item {
             id: column
             x: Math.round((scroll.availableWidth - width) / 2)
             y: Theme.spacing.large
-            width: Math.min(root.pageMaxWidth, scroll.availableWidth - 2 * Theme.spacing.xlarge)
+            width: Math.min(root.pageMaxWidth, scroll.availableWidth - 2 * Theme.pageMargin(scroll.availableWidth))
             spacing: Theme.spacing.xlarge
 
             LogosNotice {

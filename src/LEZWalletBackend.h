@@ -1,15 +1,20 @@
 #ifndef LEZ_WALLET_BACKEND_H
 #define LEZ_WALLET_BACKEND_H
 
+#include <QHash>
+#include <QJsonObject>
 #include <QObject>
 #include <QTimer>
 #include <QString>
 
 #include "rep_LEZWalletBackend_source.h"
+#include "logos_module_context.h"
 
 #include "LEZAccountFilterModel.h"
 #include "explorer/ExplorerService.h"
 #include "LEZWalletAccountModel.h"
+#include "network_presets.h"
+#include "lez_intents.h"
 
 class LogosAPI;
 struct LogosModules;
@@ -17,15 +22,27 @@ struct LogosModules;
 // Source-side implementation of the LEZWalletBackend .rep interface.
 // Inheriting from LEZWalletBackendSimpleSource gives us the generated PROPs
 // and SLOTs from LEZWalletBackend.rep — all the simple ones flow over QtRO.
-class LEZWalletBackend : public LEZWalletBackendSimpleSource {
+// It runs as the core module lez_wallet_ui_backend ("backend": "module").
+class LEZWalletBackend : public LEZWalletBackendSimpleSource,
+                         public LogosModuleContext {
     Q_OBJECT
     Q_PROPERTY(LEZWalletAccountModel* accountModel READ accountModel CONSTANT)
     Q_PROPERTY(LEZAccountFilterModel* filteredAccountModel READ filteredAccountModel CONSTANT)
     Q_PROPERTY(LEZAccountFilterModel* privateAccountModel READ privateAccountModel CONSTANT)
 
 public:
-    explicit LEZWalletBackend(LogosAPI* logosAPI = nullptr, QObject* parent = nullptr);
+    explicit LEZWalletBackend(QObject* parent = nullptr);
     ~LEZWalletBackend() override;
+
+    // modules() is live from here: reads the network presets, opens the wallet if one is saved,
+    // starts the Explorer.
+    void onContextReady() override;
+
+    /// intents_module's delivery, through the generated glue, which takes it from intents_module
+    /// only: lez.choose_deposit_account, which waits for the person (depositRequest). LezIntents
+    /// keeps it.
+    QString deliver(const QString& dispatch, const QString& intent, const QString& paramsJson,
+                    const QString& requester);
 
     LEZWalletAccountModel* accountModel() const { return m_accountModel; }
     LEZAccountFilterModel* filteredAccountModel() const { return m_filteredAccountModel; }
@@ -65,6 +82,20 @@ public slots:
     void explorerLoadPage(QString key, QString type, QString param) override;
     void explorerSearch(int ticket, QString query) override;
 
+    // Intents, through intents_module.
+    QString presentDepositRequest(QString request) override;
+    QString answerDepositRequest(QString request, QString accountIdHex) override;
+    void declineDepositRequest(QString request) override;
+    void askBridge(QString accountIdHex, QString label) override;
+    void askReceiveAddress() override;
+    void askOpenBlockchainApp() override;
+
+protected:
+    // The app is closing: polls stop, the Explorer stops the follower it started, the deposit
+    // request waiting is answered cancelled, and the asks withdrawn. Done once every answer and
+    // withdrawal has settled (LezIntents::close()).
+    LogosShutdown aboutToUnload() override;
+
 private slots:
     void syncNextChunk();
 
@@ -90,6 +121,9 @@ private:
 
     void updateBalances();
     void refreshSequencerAddr();
+    void loadNetworkPresets();
+    // "testnet" or "devnet" when `bareAddr` is that preset's sequencer, else "".
+    QString presetKeyFor(const QString& bareAddr) const;
     // The channel the person set for a sequencer that isn't a preset, "" if none.
     QString savedDepositChannel(const QString& sequencerAddr) const;
     ExplorerService::Network explorerNetworkFor(const QString& sequencerAddr) const;
@@ -98,6 +132,9 @@ private:
     void finishOpeningWallet();
 
     bool m_syncing = false;
+    // The app is closing (aboutToUnload): no queued startup step, sync chunk or balance read runs
+    // from then, as lez_core stays up after this backend goes.
+    bool m_unloading = false;
     // Re-reads heights and balances while a wallet is open, so the Balance tab and the network
     // badge keep up without a Refresh button (incoming deposits, transfers to us).
     QTimer* m_pollTimer = nullptr;
@@ -110,8 +147,24 @@ private:
     LEZAccountFilterModel* m_filteredAccountModel;
     LEZAccountFilterModel* m_privateAccountModel;
 
-    LogosAPI* m_logosAPI;
-    LogosModules* m_logos;
+    // modules() and its LogosAPI, once the context is ready. The raw calls
+    // (unbounded proofs) go through that same LogosAPI.
+    LogosAPI* m_logosAPI = nullptr;
+    LogosModules* m_logos = nullptr;
+
+    // metadata.json's lez_networks (loadNetworkPresets()).
+    NetworkPresets m_presets;
+    bool m_explorerShutDown = false;
+
+    // ---- intents ----
+    LezIntents* m_intents = nullptr;
+    // A public account of this wallet: its deposit target, {account_id, account_id_hex,
+    // key_commitment_hex, deposit_code, channel_id, sequencer?}. Empty when it isn't one, its key
+    // couldn't be read, or the network has no deposit channel.
+    QJsonObject depositTargetOf(const QString& accountIdHex);
+    // Each public account's key commitment, as read for the view: an ask from a click doesn't
+    // wait on lez_core, which a proof can keep busy for minutes. An account's key never changes.
+    QHash<QString, QString> m_commitments;
 };
 
 #endif // LEZ_WALLET_BACKEND_H

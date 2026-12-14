@@ -46,6 +46,11 @@ public:
     explicit ExplorerService(LogosModules* modules, QObject* parent = nullptr);
     ~ExplorerService() override;
 
+    // lez_core, the module's data folder the follower's config is kept in, and the channel the
+    // default config names on a network without one (testnet's), once the backend's context is
+    // ready. Before start().
+    void attach(LogosModules* modules, const QString& dataDir, const QString& defaultChannelId);
+
     // Start the tip poll. Nothing is read until setNetwork names a network.
     void start();
     // The network to read: picks the source, and (re)starts or stops the follower.
@@ -138,6 +143,8 @@ private:
     void publishNode(int node);
 
     QString configFilePath();
+    // A config the backend saved while it ran in ui-host, copied once into the data folder.
+    void migrateLegacyConfig();
     bool writeConfigFile(const QString& json);
     QString readConfigFile() const;
     // Bring the saved config to this LEZ version's shape, on the network's channel.
@@ -155,6 +162,8 @@ private:
     QVariantMap m_syncStatus;
     QString m_configText;
     QString m_configFilePath;
+    QString m_dataDir;
+    QString m_defaultChannelId;
 
     // The follower's start.
     bool m_startInFlight = false;

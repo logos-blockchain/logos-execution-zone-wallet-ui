@@ -1,0 +1,508 @@
+// LezIntents end to end against a fake intents_module (fakes/logos_sdk.h): what the LEZ app's
+// backend answers to lez.choose_deposit_account and what it asks. An answer ends another app's
+// request, so it has to arrive, once, and the app's close has to wait for it.
+#include <QtTest>
+
+#include "logos_sdk.h"
+#include "lez_intents.h"
+
+namespace {
+QJsonObject parse(const QString &s) { return QJsonDocument::fromJson(s.toUtf8()).object(); }
+const QString kTaken = QStringLiteral("{\"ok\":true}");
+const QString kRefused = QStringLiteral("{\"ok\":false}");
+const QString kChoose = QStringLiteral("lez.choose_deposit_account");
+const QString kHex = QStringLiteral("ab").repeated(32);
+
+QJsonObject target() {
+    return QJsonObject{{"account_id", "CZ8YUVdk7znjrUmnb5n7kgySk9yRAsQDYmyCxzfSky9t"},
+                       {"account_id_hex", kHex},
+                       {"key_commitment_hex", kHex},
+                       {"deposit_code", "6nfTYfwrnWUH4CCm1eoxz3YQB7joLbwMoxMATcWRrFw3Htn"}};
+}
+}  // namespace
+
+class BackendTest : public QObject {
+    Q_OBJECT
+
+    LogosModules *m = nullptr;
+    LezIntents *in = nullptr;
+    int closed = 0;
+    QString request, requester;
+    QList<QStringList> asks;  // intent, outcome, dataJson
+
+    FakeIntents &intents() { return m->intents; }
+    int answers(const QString &dispatch) const {
+        int n = 0;
+        for (const FakeIntents::Respond &r : m->intents.responds) n += r.dispatch == dispatch;
+        return n;
+    }
+    FakeIntents::Respond answer(const QString &dispatch) const {
+        for (const FakeIntents::Respond &r : m->intents.responds)
+            if (r.dispatch == dispatch) return r;
+        return {};
+    }
+    // A deposit request from `requester`, waiting for the person.
+    void waiting(const QString &dispatch, const QString &from = QStringLiteral("blockchain_ui_backend")) {
+        QCOMPARE(in->deliver(dispatch, kChoose, "{}", from), kTaken);
+        QTRY_COMPARE_WITH_TIMEOUT(request, dispatch, 5000);
+    }
+    QStringList lastAsk() const { return asks.isEmpty() ? QStringList() : asks.last(); }
+
+private slots:
+    void init() {
+        m = new LogosModules;
+        in = new LezIntents;
+        closed = 0;
+        request.clear();
+        requester.clear();
+        asks.clear();
+        connect(in, &LezIntents::depositRequestChanged, this, [this](const QString &r, const QString &who) {
+            request = r;
+            requester = who;
+        });
+        connect(in, &LezIntents::asked, this, [this](const QString &i, const QString &o, const QString &d) {
+            asks << QStringList{i, o, d};
+        });
+        connect(in, &LezIntents::closed, this, [this] { ++closed; });
+        in->attach(m);
+    }
+    void cleanup() {
+        delete in;
+        delete m;
+    }
+
+    // ---- lez.choose_deposit_account ----
+
+    // It waits for the person, named by the asking app (its backend's name without _backend), and
+    // the account picked answers it with the deposit target.
+    void aPickAnswersTheRequestWithItsTarget() {
+        waiting("d1");
+        QCOMPARE(requester, QStringLiteral("blockchain_ui"));
+        QVERIFY(intents().responds.isEmpty());
+        QCOMPARE(in->answerDeposit("d1", [] { return target(); }), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d1"), 1, 5000);
+        QVERIFY(answer("d1").ok);
+        QCOMPARE(parse(answer("d1").dataJson), target());
+        QCOMPARE(request, QString());
+        // Picked again, it answers nothing more.
+        QCOMPARE(in->answerDeposit("d1", [] { return target(); }), QStringLiteral("replaced"));
+        QTest::qWait(100);
+        QCOMPARE(answers("d1"), 1);
+    }
+
+    void onlyLezChooseDepositAccountIsTaken() {
+        QCOMPARE(in->deliver("d1", "blockchain.bridge", "{}", "x_backend"), kRefused);
+        QTest::qWait(50);
+        QCOMPARE(request, QString());
+    }
+
+    // A newer request takes the dialog; the older is answered cancelled, and a pick made for the
+    // older answers nothing.
+    void aNewerRequestReplacesTheOlder() {
+        waiting("d1", "a_backend");
+        waiting("d2", "b_backend");
+        QCOMPARE(requester, QStringLiteral("b"));
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d1"), 1, 5000);
+        QCOMPARE(answer("d1").error, QStringLiteral("cancelled"));
+        QCOMPARE(in->answerDeposit("d1", [] { return target(); }), QStringLiteral("replaced"));
+        QTest::qWait(100);
+        QCOMPARE(answers("d1"), 1);
+        QCOMPARE(answers("d2"), 0);
+    }
+
+    // Building the target can run the event loop (a lez_core call). A newer request arriving
+    // meanwhile takes the dialog: the older is answered cancelled once, never with the account.
+    void aRequestReplacedWhileItsTargetIsBuiltGetsNoAccount() {
+        waiting("d1", "a_backend");
+        const QString out = in->answerDeposit("d1", [this] {
+            in->deliver("d2", kChoose, "{}", "b_backend");
+            QTest::qWait(100);
+            return target();
+        });
+        QCOMPARE(out, QStringLiteral("replaced"));
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d1"), 1, 5000);
+        QCOMPARE(answer("d1").ok, false);
+        QCOMPARE(answer("d1").error, QStringLiteral("cancelled"));
+        QCOMPARE(request, QStringLiteral("d2"));
+        QTest::qWait(100);
+        QCOMPARE(answers("d1"), 1);
+    }
+
+    // No target (the account's key couldn't be read): the request still waits, unanswered.
+    void noTargetLeavesTheRequestWaiting() {
+        waiting("d1");
+        QCOMPARE(in->answerDeposit("d1", [] { return QJsonObject(); }), QStringLiteral("key"));
+        QTest::qWait(100);
+        QCOMPARE(answers("d1"), 0);
+        QCOMPARE(request, QStringLiteral("d1"));
+    }
+
+    // Closing the dialog answers cancelled; closing one it no longer shows answers nothing.
+    void declineAnswersCancelled() {
+        waiting("d1");
+        in->declineDeposit("other");
+        QTest::qWait(50);
+        QCOMPARE(answers("d1"), 0);
+        in->declineDeposit("d1");
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d1"), 1, 5000);
+        QCOMPARE(answer("d1").error, QStringLiteral("cancelled"));
+        QCOMPARE(request, QString());
+    }
+
+    // A refusal (the network has no deposit channel) answers the request waiting with its error.
+    void refuseAnswersWithItsError() {
+        waiting("d1");
+        in->refuseDeposit("other", QStringLiteral("failed"), QStringLiteral("no channel"));
+        QTest::qWait(50);
+        QCOMPARE(answers("d1"), 0);
+        in->refuseDeposit("d1", QStringLiteral("failed"), QStringLiteral("no channel"));
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d1"), 1, 5000);
+        QCOMPARE(answer("d1").error, QStringLiteral("failed"));
+        QVERIFY(!answer("d1").ok);
+        QCOMPARE(request, QString());
+    }
+
+    // An answer whose call got no reply is sent again, and one intents_module refused is not.
+    void anAnswerIsSentAgainOnlyWhenItsCallFailed() {
+        intents().replies = {FakeIntents::Fail};
+        waiting("d1");
+        in->answerDeposit("d1", [] { return target(); });
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d1"), 2, 8000);
+        QVERIFY(answer("d1").ok);
+        intents().replies = {FakeIntents::Refuse};
+        waiting("d2");
+        in->declineDeposit("d2");
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d2"), 1, 5000);
+        QTest::qWait(2500);
+        QCOMPARE(answers("d2"), 1);
+        QCOMPARE(answers("d1"), 2);
+    }
+
+    // ---- the close ----
+
+    // The request waiting is answered cancelled, and the close waits for that answer to settle.
+    void theCloseCancelsTheRequestAndWaitsForTheAnswer() {
+        waiting("d1");
+        intents().replies = {FakeIntents::Hold};
+        QCOMPARE(int(in->close()), int(LogosShutdown::Asynchronous));
+        QCOMPARE(answers("d1"), 1);
+        QCOMPARE(answer("d1").error, QStringLiteral("cancelled"));
+        QCOMPARE(answer("d1").timeoutMs, 2000);
+        QCOMPARE(request, QString());
+        QTest::qWait(100);
+        QCOMPARE(closed, 0);
+        intents().release();
+        QTRY_COMPARE_WITH_TIMEOUT(closed, 1, 5000);
+    }
+
+    // Nothing held: done at once, and Synchronous says so without closed().
+    void aCloseWithNothingHeldIsSynchronous() {
+        QCOMPARE(int(in->close()), int(LogosShutdown::Synchronous));
+        QTest::qWait(50);
+        QCOMPARE(closed, 0);
+        // Done: a delivery now is refused, as the host may tear the backend down.
+        QCOMPARE(in->deliver("d9", kChoose, "{}", "a_backend"), kRefused);
+    }
+
+    // Taken, its turn not come yet: answered cancelled, and the close waits for it.
+    void aDeliveryJustTakenIsAnsweredCancelledByTheClose() {
+        QCOMPARE(in->deliver("d1", kChoose, "{}", "a_backend"), kTaken);
+        QCOMPARE(int(in->close()), int(LogosShutdown::Asynchronous));
+        QTRY_COMPARE_WITH_TIMEOUT(closed, 1, 5000);
+        QCOMPARE(answers("d1"), 1);
+        QCOMPARE(answer("d1").error, QStringLiteral("cancelled"));
+        QTest::qWait(100);
+        QCOMPARE(request, QString());
+    }
+
+    // A delivery during the close is taken and answered cancelled; the close waits for it too.
+    void aDeliveryDuringTheCloseIsAnsweredCancelled() {
+        waiting("d1");
+        intents().replies = {FakeIntents::Hold};
+        QCOMPARE(int(in->close()), int(LogosShutdown::Asynchronous));
+        QCOMPARE(in->deliver("d2", kChoose, "{}", "a_backend"), kTaken);
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d2"), 1, 5000);
+        QCOMPARE(answer("d2").error, QStringLiteral("cancelled"));
+        QCOMPARE(closed, 0);
+        intents().release();
+        QTRY_COMPARE_WITH_TIMEOUT(closed, 1, 5000);
+    }
+
+    // An answer whose call got no reply as the app closes gets one last, short try, and the close
+    // waits for it.
+    void aLostAnswerGetsOneLastTryInTheClose() {
+        waiting("d1");
+        intents().replies = {FakeIntents::Fail, FakeIntents::Hold};
+        QCOMPARE(int(in->close()), int(LogosShutdown::Asynchronous));
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d1"), 2, 5000);
+        QCOMPARE(closed, 0);
+        intents().release();
+        QTRY_COMPARE_WITH_TIMEOUT(closed, 1, 5000);
+        QTest::qWait(2500);
+        QCOMPARE(answers("d1"), 2);
+    }
+
+    // ---- intents_module restarts ----
+
+    // It went: the request it delivered is dropped unanswered, the dialog comes down, and open
+    // asks end failed. Once per restart: armed again under the new generation drops nothing more.
+    void aRestartDropsWhatItHeld() {
+        intents().subscription(logos::SubStatus::Armed, 1);
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(intents().resultReads > 0, 5000);
+        waiting("d1");
+        intents().subscription(logos::SubStatus::Lost, 1);
+        QTRY_COMPARE_WITH_TIMEOUT(request, QString(), 5000);
+        QCOMPARE(lastAsk().value(1), QStringLiteral("failed"));
+        // A delivery from the new instance, before its generation is armed, stays.
+        waiting("d2");
+        intents().subscription(logos::SubStatus::Armed, 2);
+        QTest::qWait(100);
+        QCOMPARE(request, QStringLiteral("d2"));
+        QCOMPARE(answers("d1"), 0);
+        // The close then has nothing of d1 to wait for.
+        QCOMPARE(int(in->close()), int(LogosShutdown::Asynchronous));
+        QTRY_COMPARE_WITH_TIMEOUT(closed, 1, 5000);
+        QCOMPARE(answers("d1"), 0);
+    }
+
+    // The loss is handled on a later turn of the event loop than the one that reported it. A
+    // delivery from the new instance in between is the new instance's: it stays, and its answer
+    // goes out. One taken before the loss is dropped, and the close has none of either to wait for.
+    void aDeliveryRightAfterTheLossStays() {
+        intents().subscription(logos::SubStatus::Armed, 1);
+        QCOMPARE(in->deliver("d1", kChoose, "{}", "a_backend"), kTaken);
+        intents().subscription(logos::SubStatus::Lost, 1);
+        QCOMPARE(in->deliver("d2", kChoose, "{}", "b_backend"), kTaken);
+        QTRY_COMPARE_WITH_TIMEOUT(request, QStringLiteral("d2"), 5000);
+        QTest::qWait(100);
+        QCOMPARE(request, QStringLiteral("d2"));
+        QCOMPARE(answers("d1"), 0);
+        QCOMPARE(in->answerDeposit("d2", [] { return target(); }), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d2"), 1, 5000);
+        QVERIFY(answer("d2").ok);
+        QTest::qWait(50);
+        QCOMPARE(int(in->close()), int(LogosShutdown::Synchronous));
+        QCOMPARE(answers("d1"), 0);
+    }
+
+    // Armed under a new generation with no loss seen: it started over.
+    void aNewGenerationWithNoLossIsARestart() {
+        intents().subscription(logos::SubStatus::Armed, 1);
+        waiting("d1");
+        intents().subscription(logos::SubStatus::Armed, 2);
+        QTRY_COMPARE_WITH_TIMEOUT(request, QString(), 5000);
+        QTest::qWait(50);
+        QCOMPARE(answers("d1"), 0);
+    }
+
+    // ---- asks ----
+
+    // blockchain.receive_address: the answer reaches the view as data, the key checked and
+    // lowercased; the label is passed as is.
+    void aReceiveAddressAnswerReachesTheView() {
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        QCOMPARE(intents().requests[0].intent, QStringLiteral("blockchain.receive_address"));
+        QCOMPARE(parse(intents().requests[0].paramsJson), QJsonObject());
+        QTest::qWait(50);
+        QVERIFY(asks.isEmpty());
+        intents().settle("h1", QStringLiteral("{\"ok\":true,\"data\":{\"address\":\"0x%1\",\"label\":\"Mining <b>\"}}")
+                                   .arg(QStringLiteral("AB").repeated(32)));
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 1, 5000);
+        QCOMPARE(lastAsk().value(0), QStringLiteral("blockchain.receive_address"));
+        QCOMPARE(lastAsk().value(1), QStringLiteral("ok"));
+        const QJsonObject data = parse(lastAsk().value(2));
+        QCOMPARE(data.value("address").toString(), kHex);
+        QCOMPARE(data.value("label").toString(), QStringLiteral("Mining <b>"));
+    }
+
+    // The outcomes are kept, the last of each intent, counted, for a view that wasn't connected
+    // when they came; the instance tells this backend from one before it.
+    void theOutcomesAreKeptForAViewConnectedLater() {
+        const QVariantMap none = in->outcomes();
+        QVERIFY(!none.value("instance").toString().isEmpty());
+        QVERIFY(!none.contains("blockchain.receive_address"));
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        intents().settle("h1", QStringLiteral("{\"ok\":false,\"error\":\"cancelled\"}"));
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 1, 5000);
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 2, 5000);
+        intents().settle("h2", QStringLiteral("{\"ok\":true,\"data\":{\"address\":\"%1\",\"label\":\"Mining\"}}").arg(kHex));
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 2, 5000);
+        in->askBridge(QJsonObject());
+        const QVariantMap held = in->outcomes();
+        QCOMPARE(held.value("instance"), none.value("instance"));
+        const QVariantMap address = held.value("blockchain.receive_address").toMap();
+        QCOMPARE(address.value("n").toInt(), 2);
+        QCOMPARE(address.value("outcome").toString(), QStringLiteral("ok"));
+        QCOMPARE(address.value("data").toMap(), (QVariantMap{{"address", kHex}, {"label", "Mining"}}));
+        const QVariantMap bridge = held.value("blockchain.bridge").toMap();
+        QCOMPARE(bridge.value("n").toInt(), 1);
+        QCOMPARE(bridge.value("outcome").toString(), QStringLiteral("no_target"));
+        LezIntents other;
+        QVERIFY(other.outcomes().value("instance") != none.value("instance"));
+    }
+
+    // An answer that isn't a public key is no answer.
+    void aReceiveAddressThatIsNoKeyIsABadAnswer() {
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        intents().settle("h1", QStringLiteral("{\"ok\":true,\"data\":{\"address\":\"not a key\"}}"));
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 1, 5000);
+        QCOMPARE(lastAsk().value(1), QStringLiteral("bad_answer"));
+        QCOMPARE(parse(lastAsk().value(2)), QJsonObject());
+    }
+
+    // The provider's refusal reaches the view as its error.
+    void aProvidersErrorReachesTheView() {
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        intents().settle("h1", QStringLiteral("{\"ok\":false,\"error\":\"cancelled\"}"));
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 1, 5000);
+        QCOMPARE(lastAsk().value(1), QStringLiteral("cancelled"));
+    }
+
+    // blockchain.bridge carries the deposit target as its params; no target asks nothing.
+    void aBridgeAskCarriesTheTarget() {
+        in->askBridge(QJsonObject());
+        QCOMPARE(lastAsk(), (QStringList{"blockchain.bridge", "no_target", "{}"}));
+        QTest::qWait(50);
+        QVERIFY(intents().requests.isEmpty());
+        in->askBridge(target());
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        QCOMPARE(intents().requests[0].intent, QStringLiteral("blockchain.bridge"));
+        QCOMPARE(parse(intents().requests[0].paramsJson), target());
+        intents().settle("h1", QStringLiteral("{\"ok\":true,\"data\":{}}"));
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 2, 5000);
+        QCOMPARE(lastAsk().value(1), QStringLiteral("ok"));
+    }
+
+    // No target replaces the open bridge ask like any newer ask: it is withdrawn, and its late
+    // answer reaches nobody.
+    void noTargetWithdrawsTheOpenBridgeAsk() {
+        in->askBridge(target());
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(intents().resultReads > 0, 5000);
+        in->askBridge(QJsonObject());
+        QCOMPARE(lastAsk(), (QStringList{"blockchain.bridge", "no_target", "{}"}));
+        QTRY_VERIFY_WITH_TIMEOUT(intents().cancels.contains("h1"), 5000);
+        intents().settle("h1", QStringLiteral("{\"ok\":true,\"data\":{}}"));
+        QTest::qWait(200);
+        QCOMPARE(asks.size(), 1);
+    }
+
+    // No target while the open ask's request() reply is still to come: that reply, when it comes,
+    // is withdrawn, not taken as the open ask.
+    void noTargetWithdrawsABridgeAskStillToBeTaken() {
+        intents().requestReplies = {FakeIntents::Hold};
+        in->askBridge(target());
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        in->askBridge(QJsonObject());
+        QCOMPARE(lastAsk().value(1), QStringLiteral("no_target"));
+        intents().release();
+        QTRY_VERIFY_WITH_TIMEOUT(intents().cancels.contains("h1"), 5000);
+        intents().settle("h1", QStringLiteral("{\"ok\":true,\"data\":{}}"));
+        QTest::qWait(200);
+        QCOMPARE(asks.size(), 1);
+        QCOMPARE(lastAsk().value(1), QStringLiteral("no_target"));
+    }
+
+    // basecamp.apps.launch names the Blockchain app, nothing else.
+    void openBlockchainAppAsksForTheBlockchainApp() {
+        in->askOpenBlockchainApp();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        QCOMPARE(intents().requests[0].intent, QStringLiteral("basecamp.apps.launch"));
+        QCOMPARE(parse(intents().requests[0].paramsJson), (QJsonObject{{"app", "blockchain_ui"}}));
+    }
+
+    // intents_module refused the request itself (not declared, over its rate): it ends at once.
+    void aRefusedRequestEndsWithItsError() {
+        intents().requestReplies = {FakeIntents::Refuse};
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 1, 5000);
+        QCOMPARE(lastAsk().value(1), QStringLiteral("not_declared"));
+    }
+
+    // A request call that got no reply ends as failed: it may still open, so not "not installed".
+    void aRequestWithNoReplyEndsFailed() {
+        intents().requestReplies = {FakeIntents::Fail};
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 1, 5000);
+        QCOMPARE(lastAsk().value(1), QStringLiteral("failed"));
+    }
+
+    // A newer ask withdraws the older, whose late answer reaches nobody; only the newer's outcome
+    // is reported, and the withdrawal never reads as the provider's "cancelled".
+    void aNewerAskWithdrawsTheOlder() {
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        QTest::qWait(50);
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 2, 5000);
+        QVERIFY(intents().cancels.contains("h1"));
+        intents().settle("h1", QStringLiteral("{\"ok\":true,\"data\":{\"address\":\"%1\"}}").arg(kHex));
+        QTest::qWait(200);
+        QVERIFY(asks.isEmpty());
+        intents().settle("h2", QStringLiteral("{\"ok\":false,\"error\":\"unavailable\"}"));
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 1, 5000);
+        QCOMPARE(lastAsk().value(1), QStringLiteral("unavailable"));
+    }
+
+    // Asked twice before the first request() reply: the first, taken late, is withdrawn.
+    void aReplacedAskTakenLateIsWithdrawn() {
+        intents().requestReplies = {FakeIntents::Hold};
+        in->askReceiveAddress();
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 2, 5000);
+        intents().release();
+        QTRY_VERIFY_WITH_TIMEOUT(intents().cancels.contains("h1"), 5000);
+        QVERIFY(!intents().cancels.contains("h2"));
+    }
+
+    // A settled event that never came: the result is read again when the subscription is armed,
+    // the first time included.
+    void aMissedSettledEventIsCaughtOnArmed() {
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        QTest::qWait(50);
+        intents().settle("h1", QStringLiteral("{\"ok\":false,\"error\":\"timeout\"}"), false);
+        QTest::qWait(100);
+        QVERIFY(asks.isEmpty());
+        intents().subscription(logos::SubStatus::Armed, 1);
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 1, 5000);
+        QCOMPARE(lastAsk().value(1), QStringLiteral("timeout"));
+    }
+
+    // The close withdraws an open ask and waits for the withdrawal; no ask starts after.
+    void theCloseWithdrawsOpenAsks() {
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        QTest::qWait(50);
+        QCOMPARE(int(in->close()), int(LogosShutdown::Asynchronous));
+        QVERIFY(intents().cancels.contains("h1"));
+        QTRY_COMPARE_WITH_TIMEOUT(closed, 1, 5000);
+        in->askOpenBlockchainApp();
+        QTest::qWait(50);
+        QCOMPARE(intents().requests.size(), 1);
+    }
+
+    // Closed while a request() reply is still to come: the close waits for it, and withdraws it.
+    void theCloseWaitsForARequestReplyStillToCome() {
+        intents().requestReplies = {FakeIntents::Hold};
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        QCOMPARE(int(in->close()), int(LogosShutdown::Asynchronous));
+        QTest::qWait(100);
+        QCOMPARE(closed, 0);
+        intents().release();
+        QTRY_VERIFY_WITH_TIMEOUT(intents().cancels.contains("h1"), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(closed, 1, 5000);
+        QVERIFY(asks.isEmpty());
+    }
+};
+
+QTEST_GUILESS_MAIN(BackendTest)
+#include "backend_test.moc"

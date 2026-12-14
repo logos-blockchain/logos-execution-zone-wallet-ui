@@ -31,7 +31,7 @@ nix run --override-input lez_wallet_module path:../logos-execution-zone-module \
         --override-input logos-module-builder path:../logos-module-builder
 ```
 
-The standalone app starts Logos Core, loads `capability_module` and the `lez_wallet_module` core plugin (flake input name must match `metadata.json` `dependencies`), then launches the QML UI via an isolated `ui-host` process.
+`nix run` starts Basecamp with this app: the `lez_core` core module (flake input name must match `metadata.json` `dependencies`), the app's backend as the core module `lez_wallet_ui_backend`, and the QML view.
 
 #### Building on macOS
 
@@ -77,6 +77,14 @@ nix run              # standalone app with wallet module
 nix develop          # enter development shell
 ```
 
+### Tests
+
+`nix run .#ui-tests` runs `tests/*.mjs` against the app in Basecamp, among them
+`tests/narrow-width.mjs`: at a phone's width (the 290 px the app gets in a 390 px window)
+every screen and dialog fits, and every dialog, menu and select opens as a bottom sheet.
+CI lints the QML against the design system of the oldest Basecamp the app supports
+(0.4.1), and fails on any finding.
+
 ## Module Structure
 
 ```
@@ -86,14 +94,48 @@ logos-execution-zone-wallet-ui/
 ├── CMakeLists.txt                     # logos_module() macro
 └── src/
     ├── LEZWalletBackend.rep           # RemoteObject interface
-    ├── LEZWalletBackend.h/cpp         # Business logic (extends LEZWalletBackendSimpleSource)
-    ├── LEZWalletPlugin.h/cpp          # Thin plugin entry point
-    ├── LEZWalletPluginInterface.h     # Plugin interface marker
+    ├── LEZWalletBackend.h/cpp         # Business logic, run as the core module lez_wallet_ui_backend
     ├── LEZWalletAccountModel.h/cpp    # QAbstractListModel for accounts
     ├── LEZAccountFilterModel.h/cpp    # Proxy model for account filtering
     └── qml/
         └── ExecutionZoneWalletView.qml  # QML frontend (+ sub-views)
 ```
+
+## Intents
+
+The app asks and answers other apps through `intents_module`, from its backend
+(`lez_wallet_ui_backend`); its view never uses Basecamp's QML intent path.
+
+**Provides `lez.choose_deposit_account`.** Another app (the Blockchain app's Bridge)
+asks where a deposit from the Logos Blockchain should land. The request waits until the
+wallet is open and the app shown, then the person picks one of the wallet's public accounts
+in the *Receive a deposit* dialog. One request at a time: a newer one takes the dialog and
+the older is answered `cancelled`. A requester gets back:
+
+- `ok` with `{account_id (base58), account_id_hex, key_commitment_hex, deposit_code,
+  channel_id, sequencer?}`: `deposit_code` is base58 of `01 00 00` + the account's key
+  commitment (LEZ's `DepositMetadata`); `channel_id` is the wallet's network's deposit
+  channel: the one this release ships for a preset (`metadata.json`'s `lez_networks`), or
+  the one set in Settings for Local and Custom;
+- `failed` when the network has no deposit channel: a deposit without one goes
+  wherever the Blockchain app's own channel points, which on any network but its own never
+  arrives here. The app says where to set it. (`unavailable` is intents_module's own: it
+  means nothing provides the intent, and a provider's is turned into `failed`);
+- `cancelled` when the person closes the dialog, a newer request replaces it, or the app
+  closes. A request intents_module gives up on (after 10 minutes) is dropped unanswered.
+
+**Asks**, each from the person's click:
+
+- `blockchain.bridge` (Bridge → L1 → LEZ): the same object as above, as params, with the
+  account's name as `label`, so the Blockchain app opens its Bridge with this account as
+  the recipient. Not asked while the network has no deposit channel;
+- `blockchain.receive_address` (Bridge → LEZ → L1, *Choose in Blockchain app*): the answer
+  is used only when `address` is 64 hex characters;
+- `basecamp.apps.launch` with `{app: "blockchain_ui"}` (the Explorer's node-offline help).
+
+Release together with the Blockchain app's version that asks and answers through its
+backend too: a provider that only answers on the QML path no longer hears this app, and
+the other way round.
 
 ## Configuration
 
@@ -105,7 +147,7 @@ Saved config path, storage path, and related UI state come from **QSettings** (o
 
 To fully reset onboarding and drop old paths:
 
-1. **Quit** the app (and any `ui-host` process if you use standalone).
+1. **Quit** the app.
 2. **Remove wallet data** on disk if you no longer need it (your storage directory).
 3. **Clear persisted settings** for this app so QSettings does not immediately repopulate the old paths. Where that store lives is **platform-specific** (Qt native format per OS).
 

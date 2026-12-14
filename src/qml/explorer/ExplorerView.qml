@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Logos.Controls
+import Logos.Layouts
 import Logos.Theme
 import "components"
 import "pages"
@@ -230,19 +231,24 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Theme.spacing.large
+        anchors.topMargin: Theme.spacing.large
+        anchors.bottomMargin: Theme.spacing.large
+        anchors.leftMargin: Theme.pageMargin(root.width)
+        anchors.rightMargin: Theme.pageMargin(root.width)
         spacing: Theme.spacing.medium
 
-        // Back / forward / refresh / home, then search on the same row; search takes its own
-        // row when the window is too narrow for both. Enter searches.
-        GridLayout {
+        // Back / forward / refresh / home, then search on the same row, filling it; search
+        // under them, full width, when it would be too narrow beside them. Enter searches.
+        LogosItemLayout {
+            id: topRow
             Layout.fillWidth: true
-            columns: width < Theme.breakpoints.tablet ? 1 : 2
-            columnSpacing: Theme.spacing.medium
-            rowSpacing: Theme.spacing.small
+            spacing: Theme.spacing.medium
+            minimumContentWidth: nav.implicitWidth
 
             NavigationBar {
+                id: nav
                 objectName: "lezExplorerNav"
+                Layout.maximumWidth: implicitWidth
                 canGoBack: d.histIndex > 0
                 canGoForward: d.histIndex < d.history.length - 1
                 onBackClicked: d.goBack()
@@ -251,9 +257,11 @@ Rectangle {
                 onHomeClicked: root.goHome()
             }
 
-            LogosSearchBar {
+            meta: LogosSearchBar {
                 id: searchBar
                 objectName: "lezExplorerSearchField"
+                // Beside the buttons: the rest of the row, while that is 240 or more.
+                Layout.preferredWidth: Math.max(240, topRow.width - nav.implicitWidth - topRow.spacing)
                 Layout.fillWidth: true
                 // Only searchable once the sequencer is actually answering.
                 enabled: root.connectionStatus === "Connected"
