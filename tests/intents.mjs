@@ -143,6 +143,45 @@ test("intents: blockchain.receive_address cancelled by the provider", async (app
   expectEqual((await receiveAddressAnswer(app, before)).outcome, "cancelled", "the outcome");
 });
 
+// The view outlives a connection to the backend. Connected again, an outcome that ended meanwhile
+// shows; to a backend that came back and counts from 1 again, its outcomes show. What the backend
+// held before the view was first connected doesn't.
+test("intents: ask outcomes show after the view is connected again", async (app) => {
+  const r = JSON.parse(await wallet(app, `(function () {
+      const out = {}
+      const held = root.backend.askOutcomes
+      if (!held.instance) return JSON.stringify({ error: "no instance in askOutcomes" })
+      const last = held["blockchain.receive_address"] || { n: 0 }
+      const before = root.receiveAddressAnswer ? root.receiveAddressAnswer.n : 0
+      // The same backend: one more ended while the view wasn't connected.
+      const meanwhile = Object.assign({}, held)
+      meanwhile["blockchain.receive_address"] = { n: last.n + 1, outcome: "cancelled", data: {} }
+      asks.attach(meanwhile)
+      out.meanwhile = (root.receiveAddressAnswer ? root.receiveAddressAnswer.n : 0) - before
+      out.outcome = root.receiveAddressAnswer ? root.receiveAddressAnswer.outcome : ""
+      // A backend that came back: its first outcome.
+      bridgeIn.setNote("", false)
+      asks.attach({ instance: "a-backend-that-came-back", "blockchain.bridge": { n: 1, outcome: "unavailable", data: {} } })
+      out.cameBack = bridgeIn.note
+      // A view connected for the first time.
+      bridgeIn.setNote("", false)
+      asks.connectedBefore = false
+      asks.attach({ instance: "another-backend", "blockchain.bridge": { n: 5, outcome: "cancelled", data: {} } })
+      out.first = bridgeIn.note
+      out.firstShown = asks.shown["blockchain.bridge"]
+      // The real backend's again, as found.
+      asks.connectedBefore = false
+      asks.attach(root.backend.askOutcomes)
+      return JSON.stringify(out)
+  })()`));
+  if (r.error) throw new Error(r.error);
+  expectEqual(r.meanwhile, 1, "outcomes shown that ended meanwhile");
+  expectEqual(r.outcome, "cancelled", "the outcome that ended meanwhile");
+  if (!/isn't installed/.test(r.cameBack)) throw new Error(`a backend that came back: "${r.cameBack}"`);
+  expectEqual(r.first, "", "an outcome from before the view");
+  expectEqual(r.firstShown, 5, "the outcome counted as shown");
+});
+
 test("intents: blockchain.bridge isn't asked for an account this wallet doesn't hold", async (app) => {
   const n = await deliveries(app);
   await wallet(app, `bridgeIn.request("${HEX}", "")`);

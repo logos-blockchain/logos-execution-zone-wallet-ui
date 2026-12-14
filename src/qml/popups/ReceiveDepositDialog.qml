@@ -25,6 +25,8 @@ LogosDialog {
 
     // Set when the dialog closes because an answer was sent, so closing doesn't also decline.
     property bool answered: false
+    // From the start of the close to its end: the slide out of a sheet, the fade of a dialog.
+    property bool closing: false
 
     function finish() {
         root.answered = true
@@ -54,14 +56,23 @@ LogosDialog {
     preferredWidth: 440
     title: qsTr("Receive a deposit")
 
-    onOpened: {
+    onAboutToShow: {
         root.answered = false
+        root.closing = false
         root.busy = false
         root.errorText = ""
         if (accountCombo.count > 0 && accountCombo.currentIndex < 0)
             accountCombo.currentIndex = 0
     }
-    onClosed: if (!root.answered) root.declined()
+    // Declined as the close starts (Cancel, Esc, a press outside, a phone's drag), not once it has
+    // finished: a newer request that comes meanwhile is not the one declined.
+    onAboutToHide: {
+        root.closing = true
+        if (root.answered) return
+        root.answered = true
+        root.declined()
+    }
+    onClosed: root.closing = false
 
     body: ColumnLayout {
         objectName: "receiveDepositDialog"

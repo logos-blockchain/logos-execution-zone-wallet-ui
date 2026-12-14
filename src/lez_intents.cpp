@@ -4,6 +4,7 @@
 
 #include <QDebug>
 #include <QJsonDocument>
+#include <QUuid>
 
 #include "logos_sdk.h"
 #include "deposit_target.h"
@@ -45,6 +46,7 @@ QString appOf(const QString& module) {
 }  // namespace
 
 LezIntents::LezIntents(QObject* parent) : QObject(parent) {
+    m_outcomes.insert(QStringLiteral("instance"), QUuid::createUuid().toString(QUuid::WithoutBraces));
     // intents_module has given up on the request waiting: nobody waits for its answer.
     m_expiry.setSingleShot(true);
     m_expiry.setTimerType(Qt::PreciseTimer);
@@ -66,11 +68,11 @@ void LezIntents::attach(LogosModules* modules) {
     m_modules->bind_intents(kIntentsModule).onSettled([this](const QString& handle) {
         QTimer::singleShot(0, this, [this, handle] { fetchResult(handle); });
     });
+    // Noted on the event's own thread, so a delivery the new instance makes before the loss is
+    // handled is taken under the new epoch.
     m_modules->bind_intents(kIntentsModule).onSubscriptionStatus(
         [this](logos::SubStatus status, std::uint64_t generation) {
-            const int s = static_cast<int>(status);
-            QMetaObject::invokeMethod(this, [this, s, generation] { subscriptionStatus(s, generation); },
-                                      Qt::QueuedConnection);
+            subscriptionChanged(static_cast<int>(status), generation);
         });
 }
 
@@ -98,9 +100,17 @@ QString LezIntents::deliver(const QString& dispatch, const QString& intent, cons
     // Taken at once and handled after this call returns, unless the app closes first.
     m_arriving.insert(dispatch);
     const QString app = appOf(requester);
-    QTimer::singleShot(0, this, [this, dispatch, app] {
+    const std::uint64_t epoch = m_epoch;
+    QTimer::singleShot(0, this, [this, dispatch, app, epoch] {
         if (!m_arriving.remove(dispatch))
             return;
+        // intents_module went away since: nobody waits for the answer.
+        if (epoch != m_epoch) {
+            qInfo().noquote() << "lez_wallet_ui:" << kChooseDepositIntent << "for" << app
+                              << "dropped: intents_module went away";
+            release();
+            return;
+        }
         qInfo().noquote() << "lez_wallet_ui:" << kChooseDepositIntent << "for" << app << "waits for the person";
         answerDeposits(m_deposits.take(dispatch.toStdString(), app.toStdString(), now()));
     });
@@ -212,26 +222,31 @@ void LezIntents::sendAnswer(const QString& dispatch, bool ok, const QString& dat
 // ---- intents_module's lifecycle ----------------------------------------------------------------
 
 // Lost or abandoned: intents_module went, and with it what it delivered and held. Armed under a
-// new generation with no loss seen: it started over. Handled once per restart, so a delivery from
-// the new instance, taken between the loss and the new generation, stays. Every Armed reads the
-// open asks again: one may have settled before the subscription was up.
-void LezIntents::subscriptionStatus(int status, std::uint64_t generation) {
+// new generation with no loss seen: it started over. Handled once per restart. The epoch moves
+// here, on the event's thread, and the rest is queued, so a delivery taken after this, the new
+// instance's, stays. Every Armed reads the open asks again: one may have settled before the
+// subscription was up.
+void LezIntents::subscriptionChanged(int status, std::uint64_t generation) {
     const auto s = static_cast<logos::SubStatus>(status);
-    const bool armed = s == logos::SubStatus::Armed;
-    const bool renewed = armed && m_generation != 0 && generation != m_generation;
-    if (armed)
-        m_generation = generation;
     if (s == logos::SubStatus::Lost || s == logos::SubStatus::Abandoned) {
-        if (!m_down)
-            restarted(s == logos::SubStatus::Abandoned);
+        const bool gone = s == logos::SubStatus::Abandoned;
+        if (!m_down || gone) {
+            ++m_epoch;
+            QTimer::singleShot(0, this, [this, gone] { restarted(gone); });
+        }
         m_down = true;
-    } else if (renewed && !m_down) {
-        restarted(false);
+        return;
     }
-    if (armed) {
-        m_down = false;
-        rereadAsks();
+    if (s != logos::SubStatus::Armed)
+        return;
+    const bool renewed = m_generation != 0 && generation != m_generation;
+    m_generation = generation;
+    if (renewed && !m_down) {
+        ++m_epoch;
+        QTimer::singleShot(0, this, [this] { restarted(false); });
     }
+    m_down = false;
+    QTimer::singleShot(0, this, [this] { rereadAsks(); });
 }
 
 void LezIntents::restarted(bool gone) {
@@ -243,9 +258,7 @@ void LezIntents::restarted(bool gone) {
     showDepositRequest();
     for (std::size_t i = 0; i < dropped; ++i)
         release();
-    const QSet<QString> arriving = std::exchange(m_arriving, QSet<QString>());
-    for (qsizetype i = 0; i < arriving.size(); ++i)
-        release();
+    // Taken and not handled yet: those from before the loss are dropped on their turn (m_epoch).
     // Asked: none of it settles now. Gone for good, nor does an ask whose request() reply is still
     // to come. Started over, that ask may have gone to the new one, and a reply from the old one
     // ends it as failed anyway.
@@ -333,6 +346,7 @@ void LezIntents::askBridge(const QJsonObject& target) {
     if (refuseWhileClosing("blockchain.bridge"))
         return;
     if (target.isEmpty()) {
+        replaceAsk(kBridgeIntent);
         finishAsk(kBridgeIntent, QStringLiteral("no_target"));
         return;
     }
@@ -351,13 +365,17 @@ void LezIntents::askOpenBlockchainApp() {
     ask(kLaunchIntent, QJsonObject{{QStringLiteral("app"), kBlockchainApp}});
 }
 
-void LezIntents::ask(const QString& intent, const QJsonObject& params) {
+int LezIntents::replaceAsk(const QString& intent) {
     Ask& a = m_asks[intent];
-    // The request this one replaces is withdrawn: now if it is open, else when its reply comes.
     withdraw(a.handle, a.receipt);
-    const int number = ++a.number;
     a.handle.clear();
     a.receipt.clear();
+    return ++a.number;
+}
+
+void LezIntents::ask(const QString& intent, const QJsonObject& params) {
+    const int number = replaceAsk(intent);
+    Ask& a = m_asks[intent];
     if (!m_modules) {
         finishAsk(intent, QStringLiteral("failed"));
         return;
@@ -482,5 +500,9 @@ void LezIntents::finishAsk(const QString& intent, const QString& outcome, const 
         }
     }
     qInfo().noquote() << "lez_wallet_ui:" << intent << "asked:" << result;
+    const int n = m_outcomes.value(intent).toMap().value(QStringLiteral("n")).toInt() + 1;
+    m_outcomes.insert(intent, QVariantMap{{QStringLiteral("n"), n},
+                                          {QStringLiteral("outcome"), result},
+                                          {QStringLiteral("data"), shown.toVariantMap()}});
     emit asked(intent, result, compact(shown));
 }

@@ -132,6 +132,9 @@ private:
     void finishOpeningWallet();
 
     bool m_syncing = false;
+    // The app is closing (aboutToUnload): no queued startup step, sync chunk or balance read runs
+    // from then, as lez_core stays up after this backend goes.
+    bool m_unloading = false;
     // Re-reads heights and balances while a wallet is open, so the Balance tab and the network
     // badge keep up without a Refresh button (incoming deposits, transfers to us).
     QTimer* m_pollTimer = nullptr;

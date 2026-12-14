@@ -247,6 +247,70 @@ test("narrow width: at a phone's width every dialog is a bottom sheet, and fits"
   }
 });
 
+// The requests the deposit sheet declines, as the view sends them (depositPrompt.shown when it
+// declines), noted by an object made for the test; destroying it disconnects it.
+const DECLINES = `(function () {
+  const log = Qt.createQmlObject('import QtQml; QtObject { objectName: "lezTestDeclines"; property var seen: [] }', root, "declines")
+  receiveDepositDialog.declined.connect(log, function () { log.seen = log.seen.concat([depositPrompt.shown]) })
+  return true })()`;
+const declines = (app) => evalOn(app, "lezTestDeclines", "JSON.stringify(seen)").then(JSON.parse);
+const dropDeclines = (app) => evalOn(app, "lezTestDeclines", "(destroy(), true)");
+
+// A sheet slides in. The request it shows can go (answered elsewhere, given up on by
+// intents_module) before the slide ends: the sheet goes with it, declining nothing, not left up
+// for a request nobody waits for.
+test("narrow width: the deposit sheet closes when its request goes while it slides in", async (app) => {
+  await narrow(app, PHONE);
+  await view(app, DECLINES);
+  try {
+    // No request waits in the backend: sync() finds the one on screen gone.
+    const sliding = await view(app, `(function () {
+        depositPrompt.shown = "narrow-gone"
+        receiveDepositDialog.open()
+        const sliding = receiveDepositDialog.visible && !receiveDepositDialog.opened
+        depositPrompt.sync()
+        return sliding
+    })()`);
+    if (sliding !== true) throw new Error("the sheet didn't slide in: this case proves nothing");
+    await app.waitFor(async () => {
+      if (await view(app, "receiveDepositDialog.visible") !== false) throw new Error("still up");
+    }, { timeout: 3000, interval: 100, description: "the sheet to close" });
+    const seen = await declines(app);
+    if (seen.length) throw new Error(`declined: ${JSON.stringify(seen)}`);
+  } finally {
+    await view(app, `(function () { receiveDepositDialog.finish(); depositPrompt.shown = ""; return true })()`);
+    await dropDeclines(app);
+  }
+});
+
+// Closing declines the request on screen as the sheet starts to slide out. A newer request that
+// takes depositPrompt.shown meanwhile is not the one declined.
+test("narrow width: closing the deposit sheet declines the request it showed, not a newer one", async (app) => {
+  await narrow(app, PHONE);
+  await view(app, DECLINES);
+  try {
+    await view(app, `(function () { depositPrompt.shown = "narrow-old"; receiveDepositDialog.open(); return true })()`);
+    await app.waitFor(async () => {
+      if (await view(app, "receiveDepositDialog.opened") !== true) throw new Error("not open");
+    }, { timeout: 5000, interval: 100, description: "the sheet" });
+    const sliding = await view(app, `(function () {
+        receiveDepositDialog.close()
+        const sliding = receiveDepositDialog.visible
+        depositPrompt.shown = "narrow-new"
+        return sliding
+    })()`);
+    if (sliding !== true) throw new Error("the sheet didn't slide out: this case proves nothing");
+    await app.waitFor(async () => {
+      if (await view(app, "receiveDepositDialog.visible") !== false) throw new Error("still up");
+    }, { timeout: 3000, interval: 100, description: "the sheet to close" });
+    const seen = await declines(app);
+    if (JSON.stringify(seen) !== JSON.stringify(["narrow-old"])) throw new Error(`declined: ${JSON.stringify(seen)}`);
+  } finally {
+    await view(app, `(function () { receiveDepositDialog.finish(); depositPrompt.shown = ""; return true })()`);
+    await dropDeclines(app);
+  }
+});
+
 test("narrow width: at a phone's width Send's pickers are bottom sheets", async (app) => {
   await narrow(app, PHONE);
   await view(app, "root.currentTab = 'send'; true");

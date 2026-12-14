@@ -171,6 +171,7 @@ Rectangle {
     onReadyChanged: {
         depositPrompt.sync()
         if (!ready) return
+        asks.attach(root.backend.askOutcomes)
         d.updateStack(d.isWalletOpen)
         d.showNotice(LogosNotice.Error, root.backend.notice)
     }
@@ -323,24 +324,66 @@ Rectangle {
         }
     }
 
-    // What the backend's asks came to (intentAsked): it asks other apps through intents_module,
-    // from the person's click; the words are here.
-    Connections {
-        target: root.backend
-        enabled: root.backend !== null
-        ignoreUnknownSignals: true
-        function onIntentAsked(intent, outcome, dataJson) {
+    // What the backend's asks came to (askOutcomes): it asks other apps through intents_module,
+    // from the person's click; the words are here. The backend keeps the last outcome of each
+    // intent, counted, so what ended while the view wasn't connected shows once it is again.
+    QtObject {
+        id: asks
+
+        // The backend whose outcomes these are, and how many of each intent's were shown.
+        property string instance: ""
+        property var shown: ({})
+        // Connected before: then an outcome the backend holds may be new to this view.
+        property bool connectedBefore: false
+
+        // The view is connected. The first time, what the backend holds is from before this view,
+        // and isn't shown; after that, what ended meanwhile is.
+        function attach(held) {
+            if (connectedBefore) {
+                sync(held)
+                return
+            }
+            connectedBefore = true
+            instance = (held && held.instance) || ""
+            const counts = {}
+            for (const intent in (held || {}))
+                if (intent !== "instance") counts[intent] = held[intent].n || 0
+            shown = counts
+        }
+
+        // Each outcome the view hasn't shown. A backend that came back counts from 1 again.
+        function sync(held) {
+            if (!held) return
+            if ((held.instance || "") !== instance) {
+                instance = held.instance || ""
+                shown = {}
+            }
+            const counts = Object.assign({}, shown)
+            for (const intent in held) {
+                const o = held[intent]
+                if (intent === "instance" || !o || (o.n || 0) <= (counts[intent] || 0)) continue
+                counts[intent] = o.n
+                shown = counts
+                show(intent, o.outcome, o.data || {})
+            }
+        }
+
+        function show(intent, outcome, data) {
             if (intent === "blockchain.bridge") {
                 bridgeIn.answered(outcome)
             } else if (intent === "blockchain.receive_address") {
-                let data = {}
-                try { data = JSON.parse(dataJson) } catch (e) {}
                 root.receiveAddressAnswer = { n: (root.receiveAddressAnswer ? root.receiveAddressAnswer.n : 0) + 1,
                                               outcome: outcome, address: data.address || "", label: data.label || "" }
             } else if (intent === "basecamp.apps.launch") {
                 console.log("[lez] basecamp.apps.launch blockchain_ui:", outcome)
             }
         }
+    }
+
+    Connections {
+        target: root.backend
+        enabled: root.backend !== null && root.ready
+        function onAskOutcomesChanged() { asks.sync(root.backend.askOutcomes) }
     }
 
     // LEZ → L1's "Choose in Blockchain app" (blockchain.receive_address): {n, outcome, address,
@@ -425,14 +468,16 @@ Rectangle {
         onRequestChanged: sync()
 
         function sync() {
+            // Up from open() on, sliding in included, until it starts to close.
+            const showing = receiveDepositDialog.visible && !receiveDepositDialog.closing
             if (request.length === 0) {
                 // Answered, replaced and gone, given up on by intents_module, or the app closes.
-                if (receiveDepositDialog.opened)
+                if (showing)
                     receiveDepositDialog.finish()     // closes without declining
                 shown = ""
                 return
             }
-            if (receiveDepositDialog.opened) {
+            if (showing) {
                 // A newer request took the dialog: it names that app now, and answers it.
                 if (shown !== request) {
                     shown = request
@@ -440,7 +485,8 @@ Rectangle {
                 }
                 return
             }
-            if (!root.ready || !d.appShown || presenting === request)
+            // Closing: shown once it has closed (onClosed), after its decline went out.
+            if (receiveDepositDialog.visible || !root.ready || !d.appShown || presenting === request)
                 return
             // The network has no deposit channel: the backend refuses rather than answer without
             // one, and this says where to set it.
@@ -457,7 +503,7 @@ Rectangle {
                                          .arg(root.networkNameOf(root.networkKey) || qsTr("this network")))
                         return
                     }
-                    if (why !== "" || req !== request || receiveDepositDialog.opened)
+                    if (why !== "" || req !== request || receiveDepositDialog.visible)
                         return
                     shown = req
                     receiveDepositDialog.requesterName = asker
@@ -502,6 +548,8 @@ Rectangle {
         publicAccountModel: root.publicAccountModel
         onAccountChosen: (accountIdHex) => depositPrompt.answer(accountIdHex)
         onDeclined: depositPrompt.decline()
+        // A request that came while it closed.
+        onClosed: depositPrompt.sync()
     }
 
     SetLabelDialog {

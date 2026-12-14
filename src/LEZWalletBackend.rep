@@ -153,10 +153,13 @@ class LEZWalletBackend
     SLOT(void askBridge(QString accountIdHex, QString label))
     SLOT(void askReceiveAddress())
     SLOT(void askOpenBlockchainApp())
-    // An ask ended. `outcome`: "ok", an intents_module error (unavailable, cancelled, timeout,
-    // failed, bad_request, not_declared), "no_target" (askBridge: the account's key or the
-    // network's deposit channel isn't known) or "bad_answer" (the answer isn't what was asked
-    // for). `dataJson`, for "ok": the answer, {address (64 lowercase hex), label} for
-    // blockchain.receive_address.
-    SIGNAL(intentAsked(QString intent, QString outcome, QString dataJson))
+    // What each ask came to: {instance, <intent>: {n, outcome, data}}, the last outcome of each
+    // intent asked. `n` counts that intent's outcomes since this backend started and `instance`
+    // names the backend, so a view connected again shows what ended while it was away, and tells
+    // a backend that came back and counts from 1 again. `outcome`: "ok", an intents_module error
+    // (unavailable, cancelled, timeout, failed, bad_request, not_declared), "no_target"
+    // (askBridge: the account's key or the network's deposit channel isn't known) or "bad_answer"
+    // (the answer isn't what was asked for). `data`, for "ok": the answer, {address (64 lowercase
+    // hex), label} for blockchain.receive_address.
+    PROP(QVariantMap askOutcomes READONLY)
 }

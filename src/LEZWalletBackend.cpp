@@ -224,7 +224,8 @@ LEZWalletBackend::LEZWalletBackend(QObject* parent)
                 setDepositRequester(requester);
                 setDepositRequest(request);
             });
-    connect(m_intents, &LezIntents::asked, this, &LEZWalletBackend::intentAsked);
+    setAskOutcomes(m_intents->outcomes());
+    connect(m_intents, &LezIntents::asked, this, [this] { setAskOutcomes(m_intents->outcomes()); });
     connect(m_intents, &LezIntents::closed, this, [this] { unloadFinished(); });
 
     // On quit: stop polling first, so no tick runs against a lez_core that is shutting down
@@ -258,6 +259,8 @@ void LEZWalletBackend::onContextReady()
     // the startup and the Explorer start on the next turn of the event loop.
     QTimer::singleShot(0, this, [this]() { resolveStartup(0); });
     QTimer::singleShot(0, this, [this]() {
+        if (m_unloading)
+            return;
         m_explorer->start();
         const QString last = QSettings(SETTINGS_ORG, SETTINGS_APP).value(LAST_SEQUENCER_KEY).toString();
         if (m_explorer->networkKey().isEmpty())
@@ -419,6 +422,8 @@ void LEZWalletBackend::finishOpeningWallet()
     }
     m_pollTimer->start();
     QTimer::singleShot(0, this, [this]() {
+        if (m_unloading)
+            return;
         m_accountModel->replaceFromVariantList(buildEnrichedAccountList());
         fetchAndUpdateBlockHeights();
         startChunkedSync();
@@ -443,6 +448,8 @@ void LEZWalletBackend::refreshBalances()
 
 void LEZWalletBackend::startChunkedSync()
 {
+    if (m_unloading)
+        return;
     m_syncTarget = static_cast<quint64>(currentBlockHeight());
     if (m_syncTarget == 0 || static_cast<quint64>(lastSyncedBlock()) >= m_syncTarget) {
         updateBalances();
@@ -454,6 +461,10 @@ void LEZWalletBackend::startChunkedSync()
 
 void LEZWalletBackend::syncNextChunk()
 {
+    if (m_unloading) {
+        m_syncing = false;
+        return;
+    }
     const quint64 synced = static_cast<quint64>(lastSyncedBlock());
     if (synced >= m_syncTarget) {
         m_syncing = false;
@@ -488,7 +499,7 @@ void LEZWalletBackend::syncNextChunk()
 
 void LEZWalletBackend::updateBalances()
 {
-    if (!m_accountModel) return;
+    if (!m_accountModel || m_unloading) return;
     bool anyFailed = false;
     for (int i = 0; i < m_accountModel->count(); ++i) {
         const QModelIndex idx = m_accountModel->index(i, 0);
@@ -1016,6 +1027,8 @@ QStringList LEZWalletBackend::defaultWalletFiles()
 
 void LEZWalletBackend::resolveStartup(int attempt)
 {
+    if (m_unloading)
+        return;
     // The first call to lez_core can race the capability handshake: version() is "" until it
     // has settled, so ask that first and try again shortly.
     if (m_logos->lez_core.version().isEmpty()) {
@@ -1179,11 +1192,13 @@ QJsonObject LEZWalletBackend::depositTargetOf(const QString& accountIdHex)
     return target;
 }
 
-// Nothing new starts: no wallet or Explorer poll. lez_core stays up, so the follower this app
-// started is stopped rather than left syncing for nobody (lez-explorer-ui#46). LezIntents answers
-// and withdraws what it holds.
+// Nothing new starts: no wallet or Explorer poll, and no queued startup step, sync chunk or
+// balance read (m_unloading). lez_core stays up, so the follower this app started is stopped
+// rather than left syncing for nobody (lez-explorer-ui#46). LezIntents answers and withdraws what
+// it holds.
 LogosShutdown LEZWalletBackend::aboutToUnload()
 {
+    m_unloading = true;
     if (m_pollTimer)
         m_pollTimer->stop();
     if (m_balanceRetry)

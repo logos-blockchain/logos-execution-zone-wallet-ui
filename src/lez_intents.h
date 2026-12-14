@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 
@@ -10,6 +11,7 @@
 #include <QSet>
 #include <QString>
 #include <QTimer>
+#include <QVariantMap>
 
 #include "logos_module_context.h"
 #include "deposit_requests.h"
@@ -57,13 +59,16 @@ public:
     LogosShutdown close();
     bool closing() const { return m_unloading; }
 
-    // intents_module's subscription, as LpClient reports it (logos::SubStatus).
-    void subscriptionStatus(int status, std::uint64_t generation);
+    // The last outcome of each intent asked, as LEZWalletBackend.rep's askOutcomes: {instance,
+    // <intent>: {n, outcome, data}}. `n` counts the intent's outcomes since this backend started, and
+    // `instance` names this backend, so a view connected again shows what ended while it was away
+    // and tells a backend that came back, counting from 1 again.
+    QVariantMap outcomes() const { return m_outcomes; }
 
 signals:
     // The deposit request waiting for the person, "" when none, and the asking app.
     void depositRequestChanged(const QString& request, const QString& requester);
-    // An ask ended (see LEZWalletBackend.rep's intentAsked).
+    // An ask ended; outcomes() has it.
     void asked(const QString& intent, const QString& outcome, const QString& dataJson);
     // The close is done.
     void closed();
@@ -78,6 +83,9 @@ private:
     // no reply is tried again, a few times. `last`: no try after this one (the app closes).
     void sendAnswer(const QString& dispatch, bool ok, const QString& dataJson, const QString& error,
                     int attempt, bool last);
+    // intents_module's subscription, as LpClient reports it (logos::SubStatus), on the event's
+    // own thread.
+    void subscriptionChanged(int status, std::uint64_t generation);
     // intents_module went away (`gone`: for good): what it delivered and held is gone.
     void restarted(bool gone);
     // `what` doesn't start, as the app is closing; the log says so.
@@ -88,6 +96,9 @@ private:
     void release();
     void withdraw(const QString& handle, const QString& receipt);
     void withdrawOnUnload(const QString& handle, const QString& receipt);
+    // The ask of `intent` that a newer one replaces: withdrawn now if it is open, else when its
+    // request() reply comes. Returns the newer one's number.
+    int replaceAsk(const QString& intent);
     void ask(const QString& intent, const QJsonObject& params);
     void requested(const QString& intent, int number, bool answered, const QJsonObject& reply);
     // A read with no reply is tried again, a few times, before the ask ends as failed.
@@ -100,8 +111,10 @@ private:
     DepositRequests m_deposits;
     QTimer m_expiry;
     QElapsedTimer m_clock;
-    // Deliveries taken and not handled yet: they are handled on the next turn of the event loop.
+    // Deliveries taken and not handled yet: they are handled on the next turn of the event loop,
+    // unless intents_module went away since they were taken (m_epoch moved).
     QSet<QString> m_arriving;
+    std::atomic<std::uint64_t> m_epoch{0};
     // Answers whose last try got no reply, until they are sent again.
     struct DueAnswer { bool ok = false; QString dataJson; QString error; int attempt = 1; };
     QHash<QString, DueAnswer> m_answersDue;
@@ -113,7 +126,7 @@ private:
     bool m_unloadDone = false;
     bool m_inClose = false;
     // The subscription: the generation last armed, and whether it went since (lost or
-    // abandoned), so a restart is handled once.
+    // abandoned), so a restart is handled once. On the event's thread only.
     std::uint64_t m_generation = 0;
     bool m_down = false;
     // The requests this app asked, one per intent; `number` tells a replaced one's replies, and
@@ -122,4 +135,5 @@ private:
     QHash<QString, Ask> m_asks;
     // Re-reads open asks, against a settled event that never came.
     QTimer m_reread;
+    QVariantMap m_outcomes;
 };

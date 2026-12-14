@@ -267,6 +267,26 @@ private slots:
         QCOMPARE(answers("d1"), 0);
     }
 
+    // The loss is handled on a later turn of the event loop than the one that reported it. A
+    // delivery from the new instance in between is the new instance's: it stays, and its answer
+    // goes out. One taken before the loss is dropped, and the close has none of either to wait for.
+    void aDeliveryRightAfterTheLossStays() {
+        intents().subscription(logos::SubStatus::Armed, 1);
+        QCOMPARE(in->deliver("d1", kChoose, "{}", "a_backend"), kTaken);
+        intents().subscription(logos::SubStatus::Lost, 1);
+        QCOMPARE(in->deliver("d2", kChoose, "{}", "b_backend"), kTaken);
+        QTRY_COMPARE_WITH_TIMEOUT(request, QStringLiteral("d2"), 5000);
+        QTest::qWait(100);
+        QCOMPARE(request, QStringLiteral("d2"));
+        QCOMPARE(answers("d1"), 0);
+        QCOMPARE(in->answerDeposit("d2", [] { return target(); }), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d2"), 1, 5000);
+        QVERIFY(answer("d2").ok);
+        QTest::qWait(50);
+        QCOMPARE(int(in->close()), int(LogosShutdown::Synchronous));
+        QCOMPARE(answers("d1"), 0);
+    }
+
     // Armed under a new generation with no loss seen: it started over.
     void aNewGenerationWithNoLossIsARestart() {
         intents().subscription(logos::SubStatus::Armed, 1);
@@ -296,6 +316,34 @@ private slots:
         const QJsonObject data = parse(lastAsk().value(2));
         QCOMPARE(data.value("address").toString(), kHex);
         QCOMPARE(data.value("label").toString(), QStringLiteral("Mining <b>"));
+    }
+
+    // The outcomes are kept, the last of each intent, counted, for a view that wasn't connected
+    // when they came; the instance tells this backend from one before it.
+    void theOutcomesAreKeptForAViewConnectedLater() {
+        const QVariantMap none = in->outcomes();
+        QVERIFY(!none.value("instance").toString().isEmpty());
+        QVERIFY(!none.contains("blockchain.receive_address"));
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        intents().settle("h1", QStringLiteral("{\"ok\":false,\"error\":\"cancelled\"}"));
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 1, 5000);
+        in->askReceiveAddress();
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 2, 5000);
+        intents().settle("h2", QStringLiteral("{\"ok\":true,\"data\":{\"address\":\"%1\",\"label\":\"Mining\"}}").arg(kHex));
+        QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 2, 5000);
+        in->askBridge(QJsonObject());
+        const QVariantMap held = in->outcomes();
+        QCOMPARE(held.value("instance"), none.value("instance"));
+        const QVariantMap address = held.value("blockchain.receive_address").toMap();
+        QCOMPARE(address.value("n").toInt(), 2);
+        QCOMPARE(address.value("outcome").toString(), QStringLiteral("ok"));
+        QCOMPARE(address.value("data").toMap(), (QVariantMap{{"address", kHex}, {"label", "Mining"}}));
+        const QVariantMap bridge = held.value("blockchain.bridge").toMap();
+        QCOMPARE(bridge.value("n").toInt(), 1);
+        QCOMPARE(bridge.value("outcome").toString(), QStringLiteral("no_target"));
+        LezIntents other;
+        QVERIFY(other.outcomes().value("instance") != none.value("instance"));
     }
 
     // An answer that isn't a public key is no answer.
@@ -330,6 +378,36 @@ private slots:
         intents().settle("h1", QStringLiteral("{\"ok\":true,\"data\":{}}"));
         QTRY_COMPARE_WITH_TIMEOUT(asks.size(), 2, 5000);
         QCOMPARE(lastAsk().value(1), QStringLiteral("ok"));
+    }
+
+    // No target replaces the open bridge ask like any newer ask: it is withdrawn, and its late
+    // answer reaches nobody.
+    void noTargetWithdrawsTheOpenBridgeAsk() {
+        in->askBridge(target());
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(intents().resultReads > 0, 5000);
+        in->askBridge(QJsonObject());
+        QCOMPARE(lastAsk(), (QStringList{"blockchain.bridge", "no_target", "{}"}));
+        QTRY_VERIFY_WITH_TIMEOUT(intents().cancels.contains("h1"), 5000);
+        intents().settle("h1", QStringLiteral("{\"ok\":true,\"data\":{}}"));
+        QTest::qWait(200);
+        QCOMPARE(asks.size(), 1);
+    }
+
+    // No target while the open ask's request() reply is still to come: that reply, when it comes,
+    // is withdrawn, not taken as the open ask.
+    void noTargetWithdrawsABridgeAskStillToBeTaken() {
+        intents().requestReplies = {FakeIntents::Hold};
+        in->askBridge(target());
+        QTRY_COMPARE_WITH_TIMEOUT(intents().requests.size(), 1, 5000);
+        in->askBridge(QJsonObject());
+        QCOMPARE(lastAsk().value(1), QStringLiteral("no_target"));
+        intents().release();
+        QTRY_VERIFY_WITH_TIMEOUT(intents().cancels.contains("h1"), 5000);
+        intents().settle("h1", QStringLiteral("{\"ok\":true,\"data\":{}}"));
+        QTest::qWait(200);
+        QCOMPARE(asks.size(), 1);
+        QCOMPARE(lastAsk().value(1), QStringLiteral("no_target"));
     }
 
     // basecamp.apps.launch names the Blockchain app, nothing else.
