@@ -159,7 +159,7 @@ ColumnLayout {
 
         Action {
             number: 3
-            text: qsTr("Wait for it to arrive: about 10 hours. Bridged tokens are credited only " + "once they are final on the Logos Blockchain.")
+            text: qsTr("Wait for it to arrive: LEZ usually credits it within minutes. The deposit is final on the Logos Blockchain after about 10 hours.")
             RowLayout {
                 spacing: Theme.spacing.tiny
                 LogosText {
