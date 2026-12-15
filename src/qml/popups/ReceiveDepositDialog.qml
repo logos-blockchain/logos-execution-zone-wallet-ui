@@ -111,7 +111,7 @@ LogosDialog {
             wrapMode: Text.WordWrap
             color: Theme.palette.textTertiary
             font.pixelSize: Theme.typography.secondaryText
-            text: qsTr("Deposits arrive in a public account once the Logos Blockchain finalizes them, which can take several hours. Shield them afterwards to make them private.")
+            text: qsTr("Deposits usually arrive in a public account within minutes; they're final on the Logos Blockchain after about 10 hours. Shield them afterwards to make them private.")
         }
 
         LogosSelectableText {
