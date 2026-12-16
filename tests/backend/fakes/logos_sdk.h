@@ -148,6 +148,7 @@ public:
     QStringList startedOn;
     QStringList holdCalls;
     QList<std::function<void()>> held;
+    std::string stopCallError; // stop_sequencer's call fails (no answer from lez_core)
     void release() {
         const auto h = held;
         held.clear();
@@ -175,6 +176,11 @@ public:
         answer("start_sequencer", cb, startCode);
     }
     void stop_sequencerAsync(std::function<void(qlonglong)> cb) { answer("stop_sequencer", cb, qlonglong(0)); }
+    void stop_sequencerAsyncResult(std::function<void(logos::AsyncResult<qlonglong>)> cb, Timeout = Timeout()) {
+        logos::AsyncResult<qlonglong> res;
+        res.error.code = stopCallError;
+        answer("stop_sequencer", cb, res);
+    }
     void reset_storageAsync(const QString &, bool, std::function<void(qlonglong)> cb) { answer("reset_storage", cb, qlonglong(0)); }
     void init_loggerAsync(const QString &, std::function<void()> cb) {
         calls << QStringLiteral("init_logger");

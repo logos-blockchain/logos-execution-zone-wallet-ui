@@ -481,6 +481,62 @@ private slots:
         QCOMPARE(lez().count(QStringLiteral("getStatus")), reads);
     }
 
+    // The re-review on #82 at bb3cd7d: a restart from the Blockchain app's node to a node
+    // elsewhere that ends before its stop (lez_core doesn't answer). The follower still runs on
+    // the Blockchain app's node, and is checked as such, after a reopen too.
+    void aRestartThatEndsBeforeItsStopKeepsTheFollowersNode() {
+        startOn(testnet());
+        lez().status = QStringLiteral("{\"state\":\"Online\",\"height\":7}");
+        QTRY_COMPARE_WITH_TIMEOUT(state(), int(ExplorerState::UpToDate), 5000);
+        const int stops = lez().count(QStringLiteral("stop_sequencer"));
+        const int starts = lez().count(QStringLiteral("start_sequencer"));
+
+        lez().version = QString(); // not answering: the restart ends before its stop
+        svc->applyConfigJson(configOn(kElsewhere));
+        QTRY_COMPARE_WITH_TIMEOUT(answers.size(), 1, 2000);
+        QCOMPARE(answers.last(), (QStringList{"save", "start_failed"}));
+        QCOMPARE(lez().count(QStringLiteral("stop_sequencer")), stops);
+
+        node().mode = QStringLiteral("Bootstrapping");
+        QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::CatchingUp), 5000);
+        const int reads = lez().count(QStringLiteral("getStatus"));
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("getStatus")), reads);
+
+        svc->shutdown();
+        newService();
+        lez().version = QStringLiteral("0.8.1");
+        startOn(testnet());
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("stop_sequencer")), stops);
+        QCOMPARE(lez().count(QStringLiteral("start_sequencer")), starts);
+
+        node().mode = QStringLiteral("Online");
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), starts + 1, 5000);
+        QCOMPARE(lez().startedOn.last(), kElsewhere);
+    }
+
+    // The same when the stop itself gets no answer: the follower may still run, so nothing is
+    // started and it is still taken to be on the Blockchain app's node.
+    void aRestartWhoseStopGetsNoAnswerKeepsTheFollowersNode() {
+        startOn(testnet());
+        lez().status = QStringLiteral("{\"state\":\"Online\",\"height\":7}");
+        QTRY_COMPARE_WITH_TIMEOUT(state(), int(ExplorerState::UpToDate), 5000);
+        const int starts = lez().count(QStringLiteral("start_sequencer"));
+
+        lez().stopCallError = "timeout";
+        svc->applyConfigJson(configOn(kElsewhere));
+        QTRY_COMPARE_WITH_TIMEOUT(answers.size(), 1, 2000);
+        QCOMPARE(answers.last(), (QStringList{"save", "start_failed"}));
+        QCOMPARE(lez().count(QStringLiteral("start_sequencer")), starts);
+
+        node().mode = QStringLiteral("Bootstrapping");
+        QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::CatchingUp), 5000);
+        const int reads = lez().count(QStringLiteral("getStatus"));
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("getStatus")), reads);
+    }
+
     // Closing the app while the node catches up leaves the follower running: stopping it would
     // hold lez_core until the node is online. The next start stops it first.
     void closingWhileCatchingUpLeavesTheFollower() {
