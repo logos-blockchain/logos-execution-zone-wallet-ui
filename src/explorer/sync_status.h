@@ -46,6 +46,7 @@ enum : int {
     HomeSetupFailed = -1,  // setup_sequencer refused the config (or the home can't be written)
     ConfigRefused = -2,    // the saved config doesn't parse as this LEZ version's
     NotReady = -3,         // lez_core didn't answer yet (still starting): tried again
+    WaitsForNode = -4,     // not started: it waits for the node (a settings answer says so)
 };
 }
 

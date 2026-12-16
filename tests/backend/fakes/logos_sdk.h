@@ -8,7 +8,10 @@
 #include <functional>
 #include <string>
 
+#include <QFile>
 #include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -136,10 +139,12 @@ struct LogosResult {
 };
 
 // lez_core. Every call is recorded by name and answered from the event loop with what the fields
-// say; `status` is getStatus's answer (lez_core's JSON, "" when no follower runs).
+// say; `status` is getStatus's answer (lez_core's JSON, "" when no follower runs). Each
+// start_sequencer reads the config it is given, as lez_core does: `startedOn` keeps its node_url.
 class FakeLezCore {
 public:
     QStringList calls;
+    QStringList startedOn;
     QString version = QStringLiteral("0.8.1");
     qlonglong startCode = 0;
     QString status;
@@ -150,7 +155,15 @@ public:
     void setup_sequencerAsync(const QString &, const QString &, std::function<void(QString)> cb) {
         answer("setup_sequencer", cb, QStringLiteral("ab"));
     }
-    void start_sequencerAsync(const QString &, const QString &, std::function<void(qlonglong)> cb) {
+    void start_sequencerAsync(const QString &, const QString &overrides, std::function<void(qlonglong)> cb) {
+        QFile config(QJsonDocument::fromJson(overrides.toUtf8()).object().value(QStringLiteral("config")).toString());
+        config.open(QIODevice::ReadOnly);
+        startedOn << QJsonDocument::fromJson(config.readAll())
+                         .object()
+                         .value(QStringLiteral("bedrock_config"))
+                         .toObject()
+                         .value(QStringLiteral("node_url"))
+                         .toString();
         answer("start_sequencer", cb, startCode);
     }
     void stop_sequencerAsync(std::function<void(qlonglong)> cb) { answer("stop_sequencer", cb, qlonglong(0)); }
@@ -179,7 +192,9 @@ private:
 };
 
 // The Blockchain app's blockchain_module: its node runs or not, in `mode`, on `chainId`;
-// `callError` set means the module isn't loaded ("object_unavailable").
+// `callError` set means the module isn't loaded ("object_unavailable"). With `hold`, the node
+// check's first answer waits for release(), and says what the fields say then, as a slow check
+// would.
 class FakeBlockchainModule {
 public:
     int infoCalls = 0;
@@ -187,24 +202,41 @@ public:
     QString mode = QStringLiteral("Online");
     QString chainId;
     std::string callError;
+    bool hold = false;
+    QList<std::function<void()>> held;
+    QObject ctx;
 
+    void release() {
+        const auto h = held;
+        held.clear();
+        for (const auto &f : h) f();
+    }
     void get_cryptarchia_infoAsyncResult(std::function<void(logos::AsyncResult<LogosResult>)> cb, Timeout) {
         ++infoCalls;
-        logos::AsyncResult<LogosResult> res;
-        res.error.code = callError;
-        res.value.success = running;
-        if (running)
-            res.value.value = QStringLiteral("{\"mode\":\"%1\",\"slot\":10}").arg(mode);
-        else
-            res.value.error = QStringLiteral("The node is not running.");
-        QTimer::singleShot(0, [cb, res] { cb(res); });
+        auto deliver = [this, cb] {
+            logos::AsyncResult<LogosResult> res;
+            res.error.code = callError;
+            res.value.success = running;
+            if (running)
+                res.value.value = QStringLiteral("{\"mode\":\"%1\",\"slot\":10}").arg(mode);
+            else
+                res.value.error = QStringLiteral("The node is not running.");
+            cb(res);
+        };
+        if (hold) {
+            held << deliver;
+            return;
+        }
+        QTimer::singleShot(0, &ctx, deliver);
     }
     void get_chain_idAsyncResult(std::function<void(logos::AsyncResult<LogosResult>)> cb, Timeout) {
-        logos::AsyncResult<LogosResult> res;
-        res.error.code = callError;
-        res.value.success = !chainId.isEmpty();
-        res.value.value = chainId;
-        QTimer::singleShot(0, [cb, res] { cb(res); });
+        QTimer::singleShot(0, &ctx, [this, cb] {
+            logos::AsyncResult<LogosResult> res;
+            res.error.code = callError;
+            res.value.success = !chainId.isEmpty();
+            res.value.value = chainId;
+            cb(res);
+        });
     }
 };
 
