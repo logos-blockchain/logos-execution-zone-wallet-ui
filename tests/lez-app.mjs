@@ -166,6 +166,41 @@ test("accounts: the account page's way back is the page header", async (app) => 
   await until(app, "the list again", async () => (await onAppView(app, "appView.openAccountId")) === "");
 });
 
+// The texts under an item that say when a deposit arrives, each once, joined by newlines.
+const textsUnder = (item) => `(function () {
+  var out = [];
+  function walk(it) {
+    if (!it) return;
+    if (typeof it.text === "string" && /arrive/i.test(it.text) && out.indexOf(it.text) < 0) out.push(it.text);
+    for (var i = 0; i < it.children.length; i++) walk(it.children[i]);
+  }
+  walk(${item});
+  return out.join("\\n");
+})()`;
+
+// LEZ credits a deposit once it sees it in a block, before L1 finality: the wait is minutes,
+// and the 10 hours is when the deposit is final.
+function saysMinutesThenFinal(texts, where) {
+  if (!/within minutes/.test(texts)) throw new Error(`${where} doesn't say "within minutes": ${texts}`);
+  if (!/final on the Logos Blockchain after about 10 hours/.test(texts))
+    throw new Error(`${where} doesn't say when the deposit is final: ${texts}`);
+  if (/several hours|about 10 hours\. Bridged tokens are credited only/.test(texts))
+    throw new Error(`${where} still says the deposit takes hours: ${texts}`);
+}
+
+test("bridge: L1 → LEZ says LEZ usually credits a deposit within minutes", async (app) => {
+  await walletOpen(app);
+  await onView(app, `root.currentTab = "bridge"`);
+  await onNamed(app, "lezBridgeDirection", "currentIndex = 1");
+  await until(app, "the L1 → LEZ panel", async () => (await onNamed(app, "lezBridgeDeposit", "visible")) === true, 10000);
+  saysMinutesThenFinal(await onNamed(app, "lezBridgeDeposit", textsUnder("root")), "L1 → LEZ");
+});
+
+test("bridge: the deposit account dialog says deposits usually arrive within minutes", async (app) => {
+  await walletOpen(app);
+  saysMinutesThenFinal(await onView(app, textsUnder("receiveDepositDialog.contentItem")), "the deposit account dialog");
+});
+
 // Last: it replaces the From list with a test model.
 test("send: From is picked by balance once, and never moved after", async (app) => {
   await walletOpen(app);
