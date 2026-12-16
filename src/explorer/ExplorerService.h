@@ -112,11 +112,13 @@ private:
     void pollTip();
     void pollIndexer();
     void pollNode();
+    void pollFollower(quint64 gen);
     void endPoll(quint64 gen);
     // The tail of a poll: given the tip, grow, rebuild or clear the block feed; then `done`.
     void advanceFeed(quint64 tip, quint64 gen, const std::function<void()>& done);
     void rebuildFeed(quint64 gen, const std::function<void()>& done);
     void publishStatus(const SyncStatus& parsed);
+    void insertNode(QVariantMap& status) const;
     void resetPollBaseline();
     void clearBlockFeed();
 
@@ -129,6 +131,9 @@ private:
     void readTxsByAccount(const QString& accountId, quint64 offset, quint64 limit, JsonDone done);
     void readNewestTxs(const QString& accountId, std::function<void(const QVariantList&)> done);
     void answerLater(JsonDone done);
+    // A read from the follower: `ask` once the node has been checked and the follower may be
+    // asked, else `done` gets nothing.
+    void askFollower(JsonDone done, std::function<void(JsonDone)> ask);
 
     // The network indexer: JSON-RPC over HTTP, numbers read exactly (explorer::parseExact).
     void indexerCall(const QString& method, const QJsonArray& params,
@@ -137,18 +142,28 @@ private:
     // The follower (node mode).
     void startFollower(std::function<void(int startError)> done = {});
     void finishStart(quint64 gen, int startError);
+    void answerStartWaiters(int startError);
+    QString snapshotConfig();
     void stopFollower();
+    void resetStorage();
     void initRustLoggerIfAsked();
-    void probeNode();
+    // Checks the Blockchain node; `then` runs once it has answered (with any others waiting).
+    void probeNode(std::function<void()> then = {});
+    void endProbe(int node);
     void publishNode(int node);
-    // The follower is started and asked only while its node is online: while the node catches
-    // up, a call that asks the follower holds lez_core, the wallet's calls included.
+    // The follower is started, stopped and asked only while its node is online, each on a node
+    // check made just before: while the node catches up, a call that reaches the follower holds
+    // lez_core, the wallet's calls included.
     bool followsLocalNode() const;
-    bool nodeReady() const;
-    bool nodeCatchingUp() const;
+    bool followerOnLocalNode() const;
+    bool needsNodeCheck() const;
+    bool followerCallsSafe() const;
+    bool mayStart() const;
     bool readsFollower() const;
-    // A start asked for (a new source, a save) runs once the node is ready.
+    // A start asked for (a new source, a save) runs once the node is ready; a stop, once it is safe.
     void startIfWanted();
+    void requestStop();
+    void checkStopWanted();
 
     QString configFilePath();
     // A config the backend saved while it ran in ui-host, copied once into the data folder.
@@ -177,6 +192,7 @@ private:
     bool m_startInFlight = false;
     bool m_startAgain = false;
     bool m_startWanted = false;
+    bool m_stopWanted = false;
     std::vector<std::function<void(int)>> m_startWaiters;
     bool m_followerStarted = false;
     int m_lastStartError = 0;
@@ -189,8 +205,13 @@ private:
     // The Blockchain node behind the follower (ExplorerNode).
     int m_node = 0;
     bool m_probeInFlight = false;
-    int m_pollsSinceProbe = 1000; // probe on the first poll
+    std::vector<std::function<void()>> m_probeWaiters;
+    // What the last check said about the follower: whether it may be asked (followerCallsSafe).
+    bool m_nodeChecked = false;
+    bool m_followerSafe = false;
     QString m_nodeUrl;
+    // The node the running follower was started on.
+    QString m_followerNodeUrl;
     // The chain id the Blockchain app's node reported, "" when not asked or not answered.
     QString m_nodeChainId;
 

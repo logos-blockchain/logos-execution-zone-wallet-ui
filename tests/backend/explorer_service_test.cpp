@@ -1,7 +1,8 @@
 // ExplorerService against a fake lez_core and blockchain_module (fakes/logos_sdk.h): the follower
-// is started and asked only while the Blockchain node is online. lez_core runs one call at a time,
-// and a call that asks the follower while the node catches up waits for the node, so the wallet's
-// calls time out behind it (RC test 2026-12-16, item 1; logos-execution-zone-module#96).
+// is started, stopped and asked only while the Blockchain node is online, each on a check of the
+// node made just before. lez_core runs one call at a time, and a call that reaches the follower
+// while the node catches up waits for the node, so the wallet's calls time out behind it (RC test
+// 2026-12-16, item 1; logos-execution-zone-module#96).
 #include <QtTest>
 
 #include "logos_sdk.h"
@@ -11,8 +12,15 @@
 namespace {
 const QString kChannel = QStringLiteral("cd").repeated(32);
 const QString kChain = QStringLiteral("0.3.1");
+const QString kElsewhere = QStringLiteral("http://192.0.2.10:8080");
 // Long enough for two 2 s polls.
 constexpr int kTwoPolls = 4500;
+
+ExplorerService::Network localNetwork() {
+    ExplorerService::Network n;
+    n.key = QStringLiteral("local"); // no channel, no indexer: nothing reads the follower
+    return n;
+}
 
 ExplorerService::Network testnet() {
     ExplorerService::Network n;
@@ -94,17 +102,23 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 1, 5000);
         lez().status = QStringLiteral("{\"state\":\"Online\",\"height\":7}");
         QTRY_COMPARE_WITH_TIMEOUT(svc->syncStatus().value(QStringLiteral("state")).toInt(), int(ExplorerState::UpToDate), 5000);
+
+        // Closing the app stops it.
+        const int stops = lez().count(QStringLiteral("stop_sequencer"));
+        svc->shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("stop_sequencer")), stops + 1, 2000);
     }
 
     // The node off, or the Blockchain app closed: no start (one would come up as soon as the
-    // node answers, catching up), and a status read is still safe.
+    // node answers, catching up). Nothing else is asked meanwhile: a follower that may run isn't
+    // the one the start is for.
     void aNodeThatIsOffIsNotStartedAgainst() {
         node().running = false;
         startOn(testnet());
         QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::NotRunning), 5000);
         QTest::qWait(kTwoPolls);
-        QCOMPARE(lez().count(QStringLiteral("start_sequencer")), 0);
-        QVERIFY(lez().count(QStringLiteral("getStatus")) > 0);
+        QCOMPARE(followerCalls(lez()), QStringList());
+        QCOMPARE(svc->syncStatus().value(QStringLiteral("state")).toInt(), int(ExplorerState::Starting));
 
         node().callError = "object_unavailable";
         QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::AppNotOpen), 5000);
@@ -154,10 +168,10 @@ private slots:
 
         svc->applyConfigJson(explorer::defaultSequencerConfig(kChannel));
         QTRY_COMPARE_WITH_TIMEOUT(answers.size(), 1, 2000);
-        QCOMPARE(answers.last(), (QStringList{"save", "node_catching_up"}));
+        QCOMPARE(answers.last(), (QStringList{"save", "waits_for_node"}));
         svc->resetSequencerCache();
         QTRY_COMPARE_WITH_TIMEOUT(answers.size(), 2, 2000);
-        QCOMPARE(answers.last(), (QStringList{"reset_cache", "node_catching_up"}));
+        QCOMPARE(answers.last(), (QStringList{"reset_cache", "waits_for_node"}));
         QTest::qWait(kTwoPolls);
         QCOMPARE(followerCalls(lez()), QStringList());
 
@@ -173,6 +187,237 @@ private slots:
         node().callError = "object_unavailable";
         startOn(testnet());
         QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 1, 5000);
+    }
+
+    // The review on #81/#82: a slow node check. The status is read only once the check has
+    // answered: asked alongside it, the read goes by the last poll's check, from before the node
+    // fell behind.
+    void aStatusReadWaitsForTheNodeCheck() {
+        startOn(testnet());
+        lez().status = QStringLiteral("{\"state\":\"Online\",\"height\":7}");
+        QTRY_VERIFY_WITH_TIMEOUT(lez().count(QStringLiteral("getStatus")) > 0, 5000);
+
+        node().hold = true;
+        QTRY_VERIFY_WITH_TIMEOUT(!node().held.isEmpty(), 5000);
+        const int reads = lez().count(QStringLiteral("getStatus"));
+        node().mode = QStringLiteral("Bootstrapping");
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("getStatus")), reads);
+
+        node().hold = false;
+        node().release();
+        QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::CatchingUp), 5000);
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("getStatus")), reads);
+    }
+
+    // A page opened right after the node fell behind, before a poll has seen it: the read checks
+    // the node first.
+    void aReadRightAfterTheNodeFallsBehindAsksNothing() {
+        startOn(testnet());
+        lez().status = QStringLiteral("{\"state\":\"Online\",\"height\":7}");
+        QTRY_COMPARE_WITH_TIMEOUT(svc->syncStatus().value(QStringLiteral("state")).toInt(), int(ExplorerState::UpToDate), 5000);
+
+        node().mode = QStringLiteral("Bootstrapping");
+        QSignalSpy pages(svc, &ExplorerService::pageLoaded);
+        svc->loadPage(QStringLiteral("p1"), QStringLiteral("block"), QStringLiteral("5"));
+        QTRY_VERIFY_WITH_TIMEOUT(pages.count() >= 1, 5000);
+        QCOMPARE(lez().count(QStringLiteral("getBlockById")), 0);
+    }
+
+    // A save restarts the follower: a stop, then a start on the saved node. With the node off it
+    // waits, and runs once the node is online.
+    void aSaveWaitsForANodeThatIsOff() {
+        node().running = false;
+        startOn(testnet());
+        QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::NotRunning), 5000);
+
+        svc->applyConfigJson(explorer::defaultSequencerConfig(kChannel));
+        QTRY_COMPARE_WITH_TIMEOUT(answers.size(), 1, 2000);
+        QCOMPARE(answers.last(), (QStringList{"save", "waits_for_node"}));
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("stop_sequencer")), 0);
+        QCOMPARE(lez().count(QStringLiteral("start_sequencer")), 0);
+
+        node().running = true;
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 1, 5000);
+    }
+
+    // A save before the node has been checked waits for the check.
+    void aSaveBeforeTheFirstCheckWaitsForIt() {
+        node().mode = QStringLiteral("Bootstrapping");
+        node().hold = true;
+        startOn(testnet());
+        QTRY_VERIFY_WITH_TIMEOUT(!node().held.isEmpty(), 5000);
+
+        svc->applyConfigJson(explorer::defaultSequencerConfig(kChannel));
+        QTest::qWait(300);
+        QCOMPARE(answers.size(), 0);
+        QCOMPARE(followerCalls(lez()), QStringList());
+
+        node().hold = false;
+        node().release();
+        QTRY_COMPARE_WITH_TIMEOUT(answers.size(), 1, 2000);
+        QCOMPARE(answers.last(), (QStringList{"save", "waits_for_node"}));
+        QCOMPARE(followerCalls(lez()), QStringList());
+    }
+
+    // A follower on a node elsewhere, saved back to the Blockchain app's node while that catches
+    // up: the save goes by the node it now names, not the one the follower was started on.
+    void aSaveToTheLocalNodeWaitsForIt() {
+        writeConfig(QStringLiteral("http://192.0.2.10:8080"));
+        node().mode = QStringLiteral("Bootstrapping");
+        startOn(testnet());
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 1, 5000);
+
+        svc->applyConfigJson(explorer::defaultSequencerConfig(kChannel)); // the local node
+        QTRY_COMPARE_WITH_TIMEOUT(answers.size(), 1, 2000);
+        QCOMPARE(answers.last(), (QStringList{"save", "waits_for_node"}));
+        QCOMPARE(nodeVerdict(), int(ExplorerNode::CatchingUp));
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("start_sequencer")), 1);
+        QCOMPARE(lez().count(QStringLiteral("stop_sequencer")), 1); // the first start's
+
+        node().mode = QStringLiteral("Online");
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 2, 5000);
+    }
+
+    // The wallet moves to a network the follower doesn't serve while the node catches up: the
+    // stop waits for the node too.
+    void aNetworkSwitchWaitsToStopTheFollower() {
+        startOn(testnet());
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 1, 5000);
+        node().mode = QStringLiteral("Bootstrapping");
+        QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::CatchingUp), 5000);
+        const int stops = lez().count(QStringLiteral("stop_sequencer"));
+
+        svc->setNetwork(localNetwork());
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("stop_sequencer")), stops);
+
+        node().mode = QStringLiteral("Online");
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("stop_sequencer")), stops + 1, 5000);
+    }
+
+    // A follower on a node elsewhere while the Blockchain app's node catches up: that node isn't
+    // asked about or shown, and the follower is read as usual.
+    void aFollowerElsewhereIgnoresTheLocalNode() {
+        writeConfig(QStringLiteral("http://192.0.2.10:8080"));
+        node().mode = QStringLiteral("Bootstrapping");
+        startOn(testnet());
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 1, 5000);
+        lez().status = QStringLiteral("{\"state\":\"Online\",\"height\":7}");
+        QTRY_COMPARE_WITH_TIMEOUT(svc->syncStatus().value(QStringLiteral("state")).toInt(), int(ExplorerState::UpToDate), 5000);
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(nodeVerdict(), int(ExplorerNode::Unchecked));
+        QCOMPARE(node().infoCalls, 0);
+
+        QSignalSpy pages(svc, &ExplorerService::pageLoaded);
+        svc->loadPage(QStringLiteral("p1"), QStringLiteral("block"), QStringLiteral("5"));
+        QTRY_VERIFY_WITH_TIMEOUT(pages.count() >= 1, 5000);
+        QCOMPARE(lez().count(QStringLiteral("getBlockById")), 1);
+    }
+
+    // A stop left waiting for the node, then the wallet moves back to a network the follower
+    // serves before the check answers: the waiting stop is dropped, and the restart's own stop
+    // (before its start) is the only one.
+    void aWaitingStopDoesNotStopTheNextFollower() {
+        startOn(testnet());
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 1, 5000);
+        lez().status = QStringLiteral("{\"state\":\"Online\",\"height\":7}"); // no launch retries
+        node().mode = QStringLiteral("Bootstrapping");
+        QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::CatchingUp), 5000);
+
+        node().hold = true;
+        svc->setNetwork(localNetwork()); // the stop waits for this check
+        QVERIFY(!node().held.isEmpty());
+        const int stops = lez().count(QStringLiteral("stop_sequencer"));
+        svc->setNetwork(testnet());
+        node().mode = QStringLiteral("Online");
+        node().hold = false;
+        node().release();
+
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 2, 5000);
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("stop_sequencer")), stops + 1);
+        QVERIFY(lez().calls.lastIndexOf(QStringLiteral("stop_sequencer"))
+                < lez().calls.lastIndexOf(QStringLiteral("start_sequencer")));
+    }
+
+    // A save while a start on a node elsewhere runs, naming the Blockchain app's node while it
+    // catches up: that start runs on the config it was allowed for, and the saved one waits.
+    void aStartRunsOnTheConfigItWasAllowedFor() {
+        writeConfig(kElsewhere);
+        node().mode = QStringLiteral("Bootstrapping");
+        startOn(testnet()); // the start is under way, nothing answered yet
+        QCOMPARE(lez().count(QStringLiteral("version")), 1);
+        svc->applyConfigJson(explorer::defaultSequencerConfig(kChannel)); // the local node
+
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 1, 5000);
+        QCOMPARE(lez().startedOn, QStringList{kElsewhere});
+        QTRY_COMPARE_WITH_TIMEOUT(answers.size(), 1, 2000);
+        QCOMPARE(answers.last(), (QStringList{"save", "waits_for_node"}));
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("start_sequencer")), 1);
+
+        node().mode = QStringLiteral("Online");
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 2, 5000);
+        QVERIFY(QUrl(lez().startedOn.last()).host() == QLatin1String("localhost")
+                || QUrl(lez().startedOn.last()).host() == QLatin1String("127.0.0.1"));
+    }
+
+    // A start asked for while another runs (a save on a node elsewhere), then a save naming the
+    // Blockchain app's node while it catches up: the queued start is checked again on the config
+    // it would now read, and waits.
+    void aQueuedStartIsCheckedAgain() {
+        writeConfig(kElsewhere);
+        node().mode = QStringLiteral("Bootstrapping");
+        startOn(testnet());
+        QJsonObject other = QJsonDocument::fromJson(explorer::defaultSequencerConfig(kChannel).toUtf8()).object();
+        QJsonObject bedrock = other.value(QStringLiteral("bedrock_config")).toObject();
+        bedrock.insert(QStringLiteral("node_url"), QStringLiteral("http://192.0.2.20:8080"));
+        other.insert(QStringLiteral("bedrock_config"), bedrock);
+        svc->applyConfigJson(QString::fromUtf8(QJsonDocument(other).toJson())); // queued behind the start
+        svc->applyConfigJson(explorer::defaultSequencerConfig(kChannel));       // the local node
+
+        QTRY_COMPARE_WITH_TIMEOUT(answers.size(), 2, 5000);
+        QCOMPARE(answers[0], (QStringList{"save", "waits_for_node"}));
+        QCOMPARE(answers[1], (QStringList{"save", "waits_for_node"}));
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().startedOn, QStringList{kElsewhere});
+    }
+
+    // A node check asked for on one network and answered after the wallet moved to another: its
+    // answer is dropped, and the new network's check decides (here: the node is on the old one).
+    void aCheckForTheLastNetworkDoesNotStartTheNext() {
+        node().hold = true;
+        startOn(testnet());
+        QVERIFY(!node().held.isEmpty());
+        ExplorerService::Network devnet = testnet();
+        devnet.key = QStringLiteral("devnet");
+        devnet.channelId = QStringLiteral("ef").repeated(32);
+        devnet.chainId = QStringLiteral("devnet-chain");
+        svc->setNetwork(devnet);
+        node().hold = false;
+        node().release(); // both checks: the node is online, on testnet's chain
+
+        QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::OtherNetwork), 5000);
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("start_sequencer")), 0);
+    }
+
+    // Closing the app while the node catches up leaves the follower running: stopping it would
+    // hold lez_core until the node is online. The next start stops it first.
+    void closingWhileCatchingUpLeavesTheFollower() {
+        startOn(testnet());
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 1, 5000);
+        node().mode = QStringLiteral("Bootstrapping");
+        QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::CatchingUp), 5000);
+        const int stops = lez().count(QStringLiteral("stop_sequencer"));
+
+        svc->shutdown();
+        QTest::qWait(300);
+        QCOMPARE(lez().count(QStringLiteral("stop_sequencer")), stops);
     }
 };
 

@@ -126,10 +126,10 @@ test("explorer: the node check asks the Blockchain app's module, and says when i
   expectEqual(behind.line, "The Explorer reads the chain once the node is online. Its progress is in the Blockchain app.", "the status line while the node catches up");
   expectEqual(behind.readable, false, "search while the node catches up");
   expectEqual(behind.nodeOffline, false, "no node-offline offer while the node catches up");
-  // Settings while it catches up: the save waits for the node, the cache delete is refused.
-  const reply = (action) => onView(app, `JSON.stringify(ExplorerStatus.settingsReplyText("${action}", "node_catching_up", 0))`);
-  expectEqual(await reply("save"), JSON.stringify({ text: "Saved. The Explorer restarts with it once the Blockchain node is online.", isError: false }), "a save while the node catches up");
-  expectEqual(await reply("reset_cache"), JSON.stringify({ text: "The Blockchain node is catching up. Delete the cache once it's online.", isError: true }), "a cache delete while the node catches up");
+  // Settings while the node isn't online: the save waits for it, the cache delete is refused.
+  const reply = (action) => onView(app, `JSON.stringify(ExplorerStatus.settingsReplyText("${action}", "waits_for_node", 0))`);
+  expectEqual(await reply("save"), JSON.stringify({ text: "Saved. The Explorer restarts with it once the Blockchain node is online.", isError: false }), "a save while the node isn't online");
+  expectEqual(await reply("reset_cache"), JSON.stringify({ text: "The Blockchain node isn't online yet. Delete the cache once it is.", isError: true }), "a cache delete while the node isn't online");
   // Back to no channel, so the follower stops and the other cases see no source.
   await onView(app, `(function () { logos.watch(root.backend.setDepositChannel(""), function () {}, function () {}); return true })()`);
   await until(app, "no source again", async () => (await onView(app, "root.backend.explorerSource")) === 3);

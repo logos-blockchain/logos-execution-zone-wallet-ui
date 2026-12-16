@@ -156,7 +156,7 @@ function settingsReplyText(action, code, detail) {
         switch (code) {
         case "restarted": return { text: qsTr("Cache deleted. The Explorer is reading the chain again…"), isError: false }
         case "deleted": return { text: qsTr("Cache deleted."), isError: false }
-        case "node_catching_up": return { text: qsTr("The Blockchain node is catching up. Delete the cache once it's online."), isError: true }
+        case "waits_for_node": return { text: qsTr("The Blockchain node isn't online yet. Delete the cache once it is."), isError: true }
         case "no_config": return { text: qsTr("Save a config before deleting the cache."), isError: true }
         case "reset_failed": return { text: qsTr("Couldn't delete the cache (error %1).").arg(detail), isError: true }
         case "start_failed": return { text: qsTr("Cache deleted, but the Explorer didn't start. %1").arg(startErrorText(Number(detail))), isError: true }
@@ -165,7 +165,7 @@ function settingsReplyText(action, code, detail) {
         switch (code) {
         case "started": return { text: qsTr("Saved. The Explorer is restarting…"), isError: false }
         case "saved": return { text: qsTr("Saved. The Explorer uses it on networks it reads through your node."), isError: false }
-        case "node_catching_up": return { text: qsTr("Saved. The Explorer restarts with it once the Blockchain node is online."), isError: false }
+        case "waits_for_node": return { text: qsTr("Saved. The Explorer restarts with it once the Blockchain node is online."), isError: false }
         case "empty": return { text: qsTr("The config is empty."), isError: true }
         case "bad_json": return { text: qsTr("That isn't valid JSON (near character %1).").arg(detail), isError: true }
         case "write_failed": return { text: qsTr("Couldn't save the config."), isError: true }
