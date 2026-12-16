@@ -70,7 +70,7 @@ Item {
 
         LogosText {
             Layout.fillWidth: true
-            text: qsTr("LEZ Wallet")
+            text: qsTr("LEZ App")
             color: Theme.palette.text
             font.pixelSize: Theme.typography.pageTitleText
             font.weight: Theme.typography.weightBold
