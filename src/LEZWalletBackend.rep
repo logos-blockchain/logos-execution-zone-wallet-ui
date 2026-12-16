@@ -100,7 +100,9 @@ class LEZWalletBackend
     //     config doesn't parse as this LEZ version's, -3 lez_core didn't answer yet; 0 none.
     //   node (follower only), from the Blockchain app's blockchain_module: 0 not checked, 1 its node
     //     runs, 2 its node isn't running, 3 the Blockchain app's module isn't loaded, 4 its node is on
-    //     another network (nodeChainId, compared with the network's chain id from metadata.json).
+    //     another network (nodeChainId, compared with the network's chain id from metadata.json),
+    //     5 its node runs but is still catching up: the follower is neither started nor asked
+    //     until it is online, as that would hold lez_core and the wallet's calls with it.
     PROP(QVariantMap explorerSyncStatus READONLY)
     // The follower's config JSON in effect, and the default (Settings' "Reset to default").
     PROP(QString explorerConfigText READONLY)
@@ -108,12 +110,14 @@ class LEZWalletBackend
 
     // Save the follower's config: answered by explorerSettingsAnswered("save", code, detail).
     // code: "started" (saved, follower restarted), "saved" (saved; the follower isn't used for
-    // this network), "empty", "bad_json" (detail: the offset of the error), "write_failed",
-    // "start_failed" (detail: startError).
+    // this network), "node_catching_up" (saved; the follower restarts once the node is online),
+    // "empty", "bad_json" (detail: the offset of the error), "write_failed", "start_failed"
+    // (detail: startError).
     SLOT(void explorerApplyConfigJson(QString json))
     // Delete the follower's store: explorerSettingsAnswered("reset_cache", code, detail), code
     // "restarted", "deleted" (not restarted: the follower isn't used for this network),
-    // "no_config", "reset_failed" (detail: lez_core's code), "start_failed" (detail: startError).
+    // "node_catching_up" (nothing deleted: wait for the node to be online), "no_config",
+    // "reset_failed" (detail: lez_core's code), "start_failed" (detail: startError).
     SLOT(void explorerResetSequencerCache())
     SLOT(void explorerLoadMoreBlocks())
     // A page's data, answered by explorerPageLoaded(key, part, value) with the key given here:

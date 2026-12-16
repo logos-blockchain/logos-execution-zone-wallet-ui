@@ -1,7 +1,8 @@
 #pragma once
 
 // Stands in for the logos_sdk.h the builder generates: intents_module as bind_intents() binds it,
-// answered by the test, so tests/backend/backend_test.cpp drives LezIntents with no Basecamp.
+// lez_core and blockchain_module as ExplorerService calls them, all answered by the test, so
+// tests/backend drives LezIntents and the Explorer with no Basecamp.
 
 #include <cstdint>
 #include <functional>
@@ -13,6 +14,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QVariant>
 
 struct Timeout {
     Timeout() = default;
@@ -127,7 +129,88 @@ private:
     void later(std::function<void()> fn) { QTimer::singleShot(0, &f->ctx, std::move(fn)); }
 };
 
+struct LogosResult {
+    bool success = false;
+    QVariant value;
+    QString error;
+};
+
+// lez_core. Every call is recorded by name and answered from the event loop with what the fields
+// say; `status` is getStatus's answer (lez_core's JSON, "" when no follower runs).
+class FakeLezCore {
+public:
+    QStringList calls;
+    QString version = QStringLiteral("0.8.1");
+    qlonglong startCode = 0;
+    QString status;
+    int count(const QString &name) const { return calls.count(name); }
+
+    void versionAsync(std::function<void(QString)> cb) { answer("version", cb, version); }
+    void is_sequencer_set_upAsync(const QString &, std::function<void(bool)> cb) { answer("is_sequencer_set_up", cb, true); }
+    void setup_sequencerAsync(const QString &, const QString &, std::function<void(QString)> cb) {
+        answer("setup_sequencer", cb, QStringLiteral("ab"));
+    }
+    void start_sequencerAsync(const QString &, const QString &, std::function<void(qlonglong)> cb) {
+        answer("start_sequencer", cb, startCode);
+    }
+    void stop_sequencerAsync(std::function<void(qlonglong)> cb) { answer("stop_sequencer", cb, qlonglong(0)); }
+    void reset_storageAsync(const QString &, bool, std::function<void(qlonglong)> cb) { answer("reset_storage", cb, qlonglong(0)); }
+    void init_loggerAsync(const QString &, std::function<void()> cb) {
+        calls << QStringLiteral("init_logger");
+        QTimer::singleShot(0, [cb] { cb(); });
+    }
+    void getStatusAsync(std::function<void(QString)> cb) { answer("getStatus", cb, status); }
+    void getLastFinalizedBlockIdAsync(std::function<void(QString)> cb) { answer("getLastFinalizedBlockId", cb, QString()); }
+    void getBlocksAsync(const QString &, const QString &, std::function<void(QString)> cb) { answer("getBlocks", cb, QString()); }
+    void getBlockByIdAsync(const QString &, std::function<void(QString)> cb) { answer("getBlockById", cb, QString()); }
+    void getBlockByHashAsync(const QString &, std::function<void(QString)> cb) { answer("getBlockByHash", cb, QString()); }
+    void getTransactionAsync(const QString &, std::function<void(QString)> cb) { answer("getTransaction", cb, QString()); }
+    void getAccountAsync(const QString &, std::function<void(QString)> cb) { answer("getAccount", cb, QString()); }
+    void getTransactionsByAccountAsync(const QString &, const QString &, const QString &, std::function<void(QString)> cb) {
+        answer("getTransactionsByAccount", cb, QString());
+    }
+
+private:
+    template <typename T>
+    void answer(const char *name, std::function<void(T)> cb, T value) {
+        calls << QString::fromLatin1(name);
+        QTimer::singleShot(0, [cb, value] { cb(value); });
+    }
+};
+
+// The Blockchain app's blockchain_module: its node runs or not, in `mode`, on `chainId`;
+// `callError` set means the module isn't loaded ("object_unavailable").
+class FakeBlockchainModule {
+public:
+    int infoCalls = 0;
+    bool running = true;
+    QString mode = QStringLiteral("Online");
+    QString chainId;
+    std::string callError;
+
+    void get_cryptarchia_infoAsyncResult(std::function<void(logos::AsyncResult<LogosResult>)> cb, Timeout) {
+        ++infoCalls;
+        logos::AsyncResult<LogosResult> res;
+        res.error.code = callError;
+        res.value.success = running;
+        if (running)
+            res.value.value = QStringLiteral("{\"mode\":\"%1\",\"slot\":10}").arg(mode);
+        else
+            res.value.error = QStringLiteral("The node is not running.");
+        QTimer::singleShot(0, [cb, res] { cb(res); });
+    }
+    void get_chain_idAsyncResult(std::function<void(logos::AsyncResult<LogosResult>)> cb, Timeout) {
+        logos::AsyncResult<LogosResult> res;
+        res.error.code = callError;
+        res.value.success = !chainId.isEmpty();
+        res.value.value = chainId;
+        QTimer::singleShot(0, [cb, res] { cb(res); });
+    }
+};
+
 struct LogosModules {
     FakeIntents intents;
+    FakeLezCore lez_core;
+    FakeBlockchainModule blockchain_module;
     IntentsClient bind_intents(const QString &) { return IntentsClient(&intents); }
 };

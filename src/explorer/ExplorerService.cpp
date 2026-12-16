@@ -42,8 +42,8 @@ constexpr int kAutoStartRetries = 45;
 // Polls between attempts to start again after a failed start, such as one made before the node
 // was up.
 constexpr int kFailedStartRetryPolls = 5;
-// Polls between checks that the Blockchain node answers.
-constexpr int kNodeProbePolls = 3;
+// Polls between checks of the Blockchain node: every one, as the follower waits for it.
+constexpr int kNodeProbePolls = 1;
 // After a proof: the calls queued behind it come back refused for a moment.
 constexpr qint64 kLezBusyGraceMs = 30000;
 // Above this gap the feed is rebuilt rather than grown.
@@ -145,14 +145,15 @@ void ExplorerService::setNetwork(const Network& network) {
     m_pollsSinceProbe = 1000;
     m_lastStartError = 0;
     m_autoStartRetriesLeft = 0;
+    m_startWanted = false;
     resetPollBaseline();
     clearBlockFeed();
 
     if (source == kSourceNode) {
-        // Started (again) on the network's channel; restarted from scratch when the channel
-        // changed, as the follower's store is per channel.
+        // Started (again) on the network's channel once the node is online (startIfWanted);
+        // restarted from scratch when the channel changed, as the follower's store is per channel.
         m_autoStartRetriesLeft = kAutoStartRetries;
-        startFollower();
+        m_startWanted = true;
     } else if (previous == kSourceNode || m_followerStarted) {
         // Nothing reads the follower now: the indexer is the source, or there is none.
         stopFollower();
@@ -170,6 +171,7 @@ void ExplorerService::shutdown() {
         m_pollTimer->stop();
     }
     ++m_generation;
+    m_startWanted = false;
     if (m_followerStarted || m_startInFlight) {
         // Fire and forget: the reply would come to an object that is going away. The client
         // skips a call with no callback, so it gets one that does nothing.
@@ -211,8 +213,10 @@ void ExplorerService::publishStatus(const SyncStatus& parsed) {
             shown.state = ExplorerState::StartFailed;
             shown.startError = m_lastStartError;
         }
-        // While the first start is still tried against a booting lez_core, silence is expected.
-        if (shown.state == ExplorerState::Stopped && (m_autoStartRetriesLeft > 0 || m_startInFlight)) {
+        // While the first start waits for the node or is tried against a booting lez_core,
+        // silence is expected.
+        if (shown.state == ExplorerState::Stopped
+            && (m_autoStartRetriesLeft > 0 || m_startInFlight || m_startWanted)) {
             shown.state = ExplorerState::Starting;
         }
     }
@@ -279,6 +283,12 @@ void ExplorerService::applyConfigJson(const QString& json) {
     // The edit may point the follower at another node: its store and tip start over.
     resetPollBaseline();
     clearBlockFeed();
+    if (nodeCatchingUp()) {
+        // Restarting means stopping, which waits for the follower too: done once the node is online.
+        m_startWanted = true;
+        emit settingsAnswered(QStringLiteral("save"), QStringLiteral("node_catching_up"), 0);
+        return;
+    }
     startFollower([this](int startError) {
         emit settingsAnswered(QStringLiteral("save"),
                               startError == 0 ? QStringLiteral("started") : QStringLiteral("start_failed"),
@@ -291,6 +301,11 @@ void ExplorerService::resetSequencerCache() {
     // reset against.
     if (readConfigFile().trimmed().isEmpty()) {
         emit settingsAnswered(QStringLiteral("reset_cache"), QStringLiteral("no_config"), 0);
+        return;
+    }
+    // reset_storage stops the follower, which waits for it while the node catches up.
+    if (m_source == kSourceNode && nodeCatchingUp()) {
+        emit settingsAnswered(QStringLiteral("reset_cache"), QStringLiteral("node_catching_up"), 0);
         return;
     }
     // reset_storage stops the follower and deletes its store. In node mode it is started again
@@ -341,6 +356,7 @@ void ExplorerService::initRustLoggerIfAsked() {
 // a time: a start asked for meanwhile runs when this one ends, and every caller's `done` gets the
 // outcome of the last (0, or a startError).
 void ExplorerService::startFollower(std::function<void(int)> done) {
+    m_startWanted = false;
     if (done) {
         m_startWaiters.push_back(std::move(done));
     }
@@ -463,6 +479,33 @@ void ExplorerService::finishStart(quint64 gen, int startError) {
     }
 }
 
+// The node check is the Blockchain app's node, on this computer: it says nothing about a node
+// elsewhere set in Settings, which is taken as it comes.
+bool ExplorerService::followsLocalNode() const {
+    const QString host = QUrl(m_nodeUrl.isEmpty() ? nodeUrlFromConfig() : m_nodeUrl).host();
+    return host.isEmpty() || host == QLatin1String("localhost") || host == QLatin1String("127.0.0.1")
+        || host == QLatin1String("::1");
+}
+
+bool ExplorerService::nodeReady() const {
+    return !followsLocalNode() || m_node == ExplorerNode::Answering;
+}
+
+bool ExplorerService::nodeCatchingUp() const {
+    return followsLocalNode() && m_node == ExplorerNode::CatchingUp;
+}
+
+bool ExplorerService::readsFollower() const {
+    return m_source == kSourceNode && !nodeCatchingUp();
+}
+
+void ExplorerService::startIfWanted() {
+    if (m_startWanted && m_source == kSourceNode && nodeReady()) {
+        m_startWanted = false;
+        startFollower();
+    }
+}
+
 void ExplorerService::stopFollower() {
     m_followerStarted = false;
     // The client skips a call with no callback: this one has one that does nothing.
@@ -548,13 +591,21 @@ void ExplorerService::pollIndexer() {
 }
 
 void ExplorerService::pollNode() {
-    m_pollInFlight = true;
-    const quint64 gen = m_generation;
-    const QPointer<ExplorerService> self(this);
     if (++m_pollsSinceProbe >= kNodeProbePolls) {
         m_pollsSinceProbe = 0;
         probeNode();
     }
+    // While the node catches up, the follower waits for it inside lez_core, and so does any call
+    // that asks the follower; lez_core runs one call at a time, so the wallet's calls wait too
+    // (logos-execution-zone-module#96). Nothing is asked until the node has been checked and
+    // isn't catching up.
+    if (nodeCatchingUp() || (m_node == ExplorerNode::Unchecked && followsLocalNode())) {
+        return;
+    }
+    startIfWanted();
+    m_pollInFlight = true;
+    const quint64 gen = m_generation;
+    const QPointer<ExplorerService> self(this);
     // lez_core 0.8's getStatus says whether the follower runs (Starting, Bootstrapping, Online)
     // even before it has a finalized block. State queries fail until it is online, so only then
     // is the tip asked for.
@@ -577,16 +628,19 @@ void ExplorerService::pollNode() {
         // The launch start: an empty status means no follower runs, either because lez_core
         // was still booting when it was asked (the call returns a default then) or because the
         // start failed. Tried on every poll while lez_core says nothing; then, after a failed
-        // start, every few polls, so a node that comes up later is picked up.
+        // start, every few polls, so a node that comes up later is picked up. Only while the
+        // node is online: a start that comes up against a node still catching up holds lez_core.
+        const bool nodeReady = self->nodeReady();
         if (self->m_autoStartRetriesLeft > 0) {
             if (!json.isEmpty()) {
                 self->m_autoStartRetriesLeft = 0;
-            } else if (--self->m_autoStartRetriesLeft > 0 && !self->m_startInFlight) {
+            } else if (nodeReady && !self->m_startWanted && !self->m_startInFlight
+                       && --self->m_autoStartRetriesLeft > 0) {
                 self->startFollower();
             }
         } else if ((status.state == ExplorerState::Stopped || status.state == ExplorerState::StartFailed)
                    && self->m_lastStartError != 0) {
-            if (++self->m_pollsSinceFailedStart >= kFailedStartRetryPolls && !self->m_startInFlight) {
+            if (nodeReady && ++self->m_pollsSinceFailedStart >= kFailedStartRetryPolls && !self->m_startInFlight) {
                 self->m_pollsSinceFailedStart = 0;
                 self->startFollower();
             }
@@ -902,7 +956,7 @@ std::function<void(QString)> coreDone(const QPointer<ExplorerService>& self, std
 } // namespace
 
 void ExplorerService::readBlocks(const QString& before, int limit, JsonDone done) {
-    if (m_source == kSourceNode) {
+    if (readsFollower()) {
         m_modules->lez_core.getBlocksAsync(before, QString::number(limit), coreDone(this, std::move(done)));
     } else if (m_source == kSourceIndexer) {
         QJsonArray params{before.isEmpty() ? QJsonValue() : QJsonValue(before.toLongLong()), limit};
@@ -919,7 +973,7 @@ void ExplorerService::readBlocks(const QString& before, int limit, JsonDone done
 }
 
 void ExplorerService::readBlockById(const QString& id, JsonDone done) {
-    if (m_source == kSourceNode) {
+    if (readsFollower()) {
         m_modules->lez_core.getBlockByIdAsync(id, coreDone(this, std::move(done)));
     } else if (m_source == kSourceIndexer) {
         indexerCall(QStringLiteral("getBlockById"), QJsonArray{id.toLongLong()}, [done = std::move(done)](bool ok, const QJsonValue& v) {
@@ -931,7 +985,7 @@ void ExplorerService::readBlockById(const QString& id, JsonDone done) {
 }
 
 void ExplorerService::readBlockByHash(const QString& hash, JsonDone done) {
-    if (m_source == kSourceNode) {
+    if (readsFollower()) {
         m_modules->lez_core.getBlockByHashAsync(hash, coreDone(this, std::move(done)));
     } else if (m_source == kSourceIndexer) {
         indexerCall(QStringLiteral("getBlockByHash"), QJsonArray{hash}, [done = std::move(done)](bool ok, const QJsonValue& v) {
@@ -943,7 +997,7 @@ void ExplorerService::readBlockByHash(const QString& hash, JsonDone done) {
 }
 
 void ExplorerService::readTransaction(const QString& hash, JsonDone done) {
-    if (m_source == kSourceNode) {
+    if (readsFollower()) {
         m_modules->lez_core.getTransactionAsync(hash, coreDone(this, std::move(done)));
     } else if (m_source == kSourceIndexer) {
         indexerCall(QStringLiteral("getTransaction"), QJsonArray{hash}, [done = std::move(done)](bool ok, const QJsonValue& v) {
@@ -955,7 +1009,7 @@ void ExplorerService::readTransaction(const QString& hash, JsonDone done) {
 }
 
 void ExplorerService::readAccount(const QString& accountId, JsonDone done) {
-    if (m_source == kSourceNode) {
+    if (readsFollower()) {
         m_modules->lez_core.getAccountAsync(accountId, coreDone(this, std::move(done)));
     } else if (m_source == kSourceIndexer) {
         indexerCall(QStringLiteral("getAccountSummary"), QJsonArray{accountId}, [done = std::move(done)](bool ok, const QJsonValue& v) {
@@ -967,7 +1021,7 @@ void ExplorerService::readAccount(const QString& accountId, JsonDone done) {
 }
 
 void ExplorerService::readTxsByAccount(const QString& accountId, quint64 offset, quint64 limit, JsonDone done) {
-    if (m_source == kSourceNode) {
+    if (readsFollower()) {
         m_modules->lez_core.getTransactionsByAccountAsync(accountId, QString::number(offset), QString::number(limit),
                                                           coreDone(this, std::move(done)));
     } else if (m_source == kSourceIndexer) {
@@ -1062,22 +1116,25 @@ void ExplorerService::probeNode() {
             }
             const QString callError = QString::fromStdString(info.error.code);
             const bool running = info.ok() && info.value.success;
+            const QString mode = running ? cryptarchiaMode(info.value.value) : QString();
             if (!callError.isEmpty() || !running || expected.isEmpty()) {
                 self->m_probeInFlight = false;
                 self->m_nodeChainId.clear();
-                self->publishNode(nodeVerdict(callError, running, QString(), expected));
+                self->publishNode(nodeVerdict(callError, running, mode, QString(), expected));
+                self->startIfWanted();
                 return;
             }
             self->m_modules->blockchain_module.get_chain_idAsyncResult(
-                [self, gen, expected](logos::AsyncResult<LogosResult> chain) {
+                [self, gen, expected, mode](logos::AsyncResult<LogosResult> chain) {
                     if (!self || gen != self->m_generation) {
                         return;
                     }
                     self->m_probeInFlight = false;
                     self->m_nodeChainId = chain.ok() && chain.value.success
                                               ? chain.value.value.toString().trimmed() : QString();
-                    self->publishNode(nodeVerdict(QString::fromStdString(chain.error.code), true,
+                    self->publishNode(nodeVerdict(QString::fromStdString(chain.error.code), true, mode,
                                                   self->m_nodeChainId, expected));
+                    self->startIfWanted();
                 },
                 Timeout(kNodeProbeTimeoutMs));
         },
