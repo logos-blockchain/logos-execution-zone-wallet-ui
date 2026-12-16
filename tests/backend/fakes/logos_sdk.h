@@ -141,10 +141,18 @@ struct LogosResult {
 // lez_core. Every call is recorded by name and answered from the event loop with what the fields
 // say; `status` is getStatus's answer (lez_core's JSON, "" when no follower runs). Each
 // start_sequencer reads the config it is given, as lez_core does: `startedOn` keeps its node_url.
+// A call named in `holdCalls` waits for release().
 class FakeLezCore {
 public:
     QStringList calls;
     QStringList startedOn;
+    QStringList holdCalls;
+    QList<std::function<void()>> held;
+    void release() {
+        const auto h = held;
+        held.clear();
+        for (const auto &f : h) f();
+    }
     QString version = QStringLiteral("0.8.1");
     qlonglong startCode = 0;
     QString status;
@@ -187,12 +195,17 @@ private:
     template <typename T>
     void answer(const char *name, std::function<void(T)> cb, T value) {
         calls << QString::fromLatin1(name);
+        if (holdCalls.contains(QString::fromLatin1(name))) {
+            held << [cb, value] { cb(value); };
+            return;
+        }
         QTimer::singleShot(0, [cb, value] { cb(value); });
     }
 };
 
 // The Blockchain app's blockchain_module: its node runs or not, in `mode`, on `chainId`;
-// `callError` set means the module isn't loaded ("object_unavailable"). With `hold`, the node
+// `callError` set means the module isn't loaded ("object_unavailable"); `chainCallError` fails
+// get_chain_id alone. With `hold`, the node
 // check's first answer waits for release(), and says what the fields say then, as a slow check
 // would.
 class FakeBlockchainModule {
@@ -202,6 +215,7 @@ public:
     QString mode = QStringLiteral("Online");
     QString chainId;
     std::string callError;
+    std::string chainCallError;
     bool hold = false;
     QList<std::function<void()>> held;
     QObject ctx;
@@ -232,8 +246,8 @@ public:
     void get_chain_idAsyncResult(std::function<void(logos::AsyncResult<LogosResult>)> cb, Timeout) {
         QTimer::singleShot(0, &ctx, [this, cb] {
             logos::AsyncResult<LogosResult> res;
-            res.error.code = callError;
-            res.value.success = !chainId.isEmpty();
+            res.error.code = chainCallError.empty() ? callError : chainCallError;
+            res.value.success = !chainId.isEmpty() && res.error.code.empty();
             res.value.value = chainId;
             cb(res);
         });

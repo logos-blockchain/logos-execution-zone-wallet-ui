@@ -51,27 +51,37 @@ class ExplorerServiceTest : public QObject {
         svc->start();
         svc->setNetwork(network);
     }
-    void writeConfig(const QString &nodeUrl) {
-        QFile f(dir->filePath(QStringLiteral("sequencer_config.json")));
-        QVERIFY(f.open(QIODevice::WriteOnly));
+    static QString configOn(const QString &nodeUrl) {
         QJsonObject config = QJsonDocument::fromJson(explorer::defaultSequencerConfig(kChannel).toUtf8()).object();
         QJsonObject bedrock = config.value(QStringLiteral("bedrock_config")).toObject();
         bedrock.insert(QStringLiteral("node_url"), nodeUrl);
         config.insert(QStringLiteral("bedrock_config"), bedrock);
-        f.write(QJsonDocument(config).toJson());
+        return QString::fromUtf8(QJsonDocument(config).toJson());
     }
+    void writeConfig(const QString &nodeUrl) {
+        QFile f(dir->filePath(QStringLiteral("sequencer_config.json")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(configOn(nodeUrl).toUtf8());
+    }
+    // A new backend on the same data folder and lez_core, as when the app is opened again.
+    void newService() {
+        delete svc;
+        svc = new ExplorerService(nullptr);
+        connect(svc, &ExplorerService::settingsAnswered, this, [this](const QString &action, const QString &code, qlonglong) {
+            answers << QStringList{action, code};
+        });
+    }
+    int state() const { return svc->syncStatus().value(QStringLiteral("state")).toInt(); }
 
 private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
     void init() {
         m = new LogosModules;
         dir = new QTemporaryDir;
-        svc = new ExplorerService(nullptr);
+        svc = nullptr;
+        newService();
         answers.clear();
         node().chainId = kChain;
-        connect(svc, &ExplorerService::settingsAnswered, this, [this](const QString &action, const QString &code, qlonglong) {
-            answers << QStringList{action, code};
-        });
     }
     void cleanup() {
         delete svc;
@@ -404,6 +414,71 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::OtherNetwork), 5000);
         QTest::qWait(kTwoPolls);
         QCOMPARE(lez().count(QStringLiteral("start_sequencer")), 0);
+    }
+
+    // The re-review on #82: a follower left running on the Blockchain app's node (closed while it
+    // caught up, after a save naming a node elsewhere), and the app opened again. The new backend
+    // knows that follower from its start's copy of the config, so it isn't stopped until the
+    // node is online.
+    void aFollowerLeftRunningIsCheckedAfterAReopen() {
+        startOn(testnet());
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 1, 5000);
+        lez().status = QStringLiteral("{\"state\":\"Online\",\"height\":7}");
+        node().mode = QStringLiteral("Bootstrapping");
+        QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::CatchingUp), 5000);
+        svc->applyConfigJson(configOn(kElsewhere));
+        QTRY_COMPARE_WITH_TIMEOUT(answers.size(), 1, 2000);
+        QCOMPARE(answers.last(), (QStringList{"save", "waits_for_node"}));
+        svc->shutdown();
+        const int stops = lez().count(QStringLiteral("stop_sequencer"));
+        const int starts = lez().count(QStringLiteral("start_sequencer"));
+
+        newService();
+        startOn(testnet());
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("stop_sequencer")), stops);
+        QCOMPARE(lez().count(QStringLiteral("start_sequencer")), starts);
+
+        node().mode = QStringLiteral("Online");
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), starts + 1, 5000);
+        QCOMPARE(lez().startedOn.last(), kElsewhere);
+    }
+
+    // While a restart runs, the follower it replaces isn't read: its status and blocks are the
+    // last network's or config's.
+    void aFollowerBeingReplacedIsNotRead() {
+        startOn(testnet());
+        lez().status = QStringLiteral("{\"state\":\"Online\",\"height\":7}");
+        QTRY_COMPARE_WITH_TIMEOUT(state(), int(ExplorerState::UpToDate), 5000);
+
+        lez().holdCalls << QStringLiteral("version"); // the restart stays under way
+        svc->applyConfigJson(explorer::defaultSequencerConfig(kChannel));
+        QTRY_VERIFY_WITH_TIMEOUT(!lez().held.isEmpty(), 5000);
+        const int reads = lez().count(QStringLiteral("getStatus"));
+        svc->loadPage(QStringLiteral("p1"), QStringLiteral("block"), QStringLiteral("5"));
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("getStatus")), reads);
+        QCOMPARE(lez().count(QStringLiteral("getBlockById")), 0);
+        QCOMPARE(state(), int(ExplorerState::Starting));
+
+        lez().holdCalls.clear();
+        lez().release();
+        QTRY_COMPARE_WITH_TIMEOUT(lez().count(QStringLiteral("start_sequencer")), 2, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(lez().count(QStringLiteral("getStatus")) > reads, 5000);
+    }
+
+    // get_chain_id timing out is taken like get_cryptarchia_info timing out: the module may be
+    // busy with a node that is catching up, so the follower isn't asked.
+    void aChainIdTimeoutStopsTheFollowerCalls() {
+        startOn(testnet());
+        lez().status = QStringLiteral("{\"state\":\"Online\",\"height\":7}");
+        QTRY_COMPARE_WITH_TIMEOUT(state(), int(ExplorerState::UpToDate), 5000);
+
+        node().chainCallError = "timeout";
+        QTRY_COMPARE_WITH_TIMEOUT(nodeVerdict(), int(ExplorerNode::AppNotOpen), 5000);
+        const int reads = lez().count(QStringLiteral("getStatus"));
+        QTest::qWait(kTwoPolls);
+        QCOMPARE(lez().count(QStringLiteral("getStatus")), reads);
     }
 
     // Closing the app while the node catches up leaves the follower running: stopping it would
