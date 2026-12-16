@@ -1,4 +1,4 @@
-name: "LEZ Wallet: answering another app's request for a deposit account"
+name: "LEZ App: answering another app's request for a deposit account"
 output: wallet-ui-receive-deposit.md
 release: ""
 
@@ -90,7 +90,7 @@ sections:
           tests:
             - name: "The app opens on the welcome screen"
               action: wait_for
-              texts: ["LEZ Wallet", "Set up your wallet"]
+              texts: ["LEZ App", "Set up your wallet"]
               timeout: 60000
             - name: "Let the page transition settle"
               action: sleep
