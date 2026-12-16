@@ -98,6 +98,13 @@ void ExplorerService::attach(LogosModules* modules, const QString& dataDir, cons
 
 void ExplorerService::start() {
     migrateLegacyConfig();
+    // A follower an earlier run of this app started may still run in lez_core (shutdown leaves
+    // one whose node is catching up): it runs on that start's copy of the config.
+    QFile lastStart(startCopyPath());
+    if (lastStart.open(QIODevice::ReadOnly)) {
+        m_followerNodeUrl = nodeUrlOf(QString::fromUtf8(lastStart.readAll()));
+        m_followerNodeKnown = true;
+    }
     // The saved config, or on first launch the default, so the editor shows what the follower
     // will use.
     QString saved = readConfigFile();
@@ -413,6 +420,7 @@ void ExplorerService::startFollower(std::function<void(int)> done) {
         return;
     }
     m_followerNodeUrl = nodeUrlFromConfig();
+    m_followerNodeKnown = true;
     initRustLoggerIfAsked();
 
     // stop_sequencer, then start_sequencer with the config: a restart that picks up Settings
@@ -545,11 +553,16 @@ void ExplorerService::answerStartWaiters(int startError) {
     }
 }
 
-// sequencer_config.start.json beside the saved config. The last start's copy is replaced: that
-// start has returned, and lez_core read its copy as it began.
+// sequencer_config.start.json beside the saved config. It is kept after the start: it says what
+// a follower still running was started on, after a reopen too. The last start's copy is replaced:
+// that start has returned, and lez_core read its copy as it began.
+QString ExplorerService::startCopyPath() {
+    return QFileInfo(configFilePath()).dir().filePath(QStringLiteral("sequencer_config.start.json"));
+}
+
 QString ExplorerService::snapshotConfig() {
     const QString live = configFilePath();
-    const QString copy = QFileInfo(live).dir().filePath(QStringLiteral("sequencer_config.start.json"));
+    const QString copy = startCopyPath();
     QFile::remove(copy);
     if (!QFile::copy(live, copy)) {
         qWarning() << "ExplorerService: can't copy the follower's config to" << copy;
@@ -568,14 +581,14 @@ bool isLocalUrl(const QString& url) {
 
 // The node check is the Blockchain app's node, on this computer: it says nothing about a node
 // elsewhere set in Settings, which is taken as it comes. Asked of the saved config (what the next
-// start reads) and of the follower (what it was started on; one this app didn't start, from the
-// same saved config).
+// start reads) and of the follower: what the last start known here was started on (stopped since
+// or not: it may still run), else the saved config.
 bool ExplorerService::followsLocalNode() const {
     return isLocalUrl(nodeUrlFromConfig());
 }
 
 bool ExplorerService::followerOnLocalNode() const {
-    return isLocalUrl(m_followerStarted || m_startInFlight ? m_followerNodeUrl : nodeUrlFromConfig());
+    return isLocalUrl(m_followerNodeKnown ? m_followerNodeUrl : nodeUrlFromConfig());
 }
 
 bool ExplorerService::needsNodeCheck() const {
@@ -595,9 +608,9 @@ bool ExplorerService::mayStart() const {
     return followerCallsSafe() && (!followsLocalNode() || (m_nodeChecked && m_node == ExplorerNode::Answering));
 }
 
-// A start still waited for means the running follower, if any, isn't this network's or config's.
+// A start waited for or under way means the follower that may run is the one being replaced.
 bool ExplorerService::readsFollower() const {
-    return m_source == kSourceNode && !m_startWanted && followerCallsSafe();
+    return m_source == kSourceNode && !m_startWanted && !m_startInFlight && followerCallsSafe();
 }
 
 void ExplorerService::startIfWanted() {
@@ -735,8 +748,8 @@ void ExplorerService::pollFollower(quint64 gen) {
         return;
     }
     startIfWanted();
-    if (m_startWanted) {
-        // The start waits for the node: the follower that may run isn't the one asked for.
+    if (m_startWanted || m_startInFlight) {
+        // The start waits for the node, or runs: the follower that may run is the one it replaces.
         publishStatus(SyncStatus{ExplorerState::Starting});
         endPoll(gen);
         return;
@@ -747,6 +760,10 @@ void ExplorerService::pollFollower(quint64 gen) {
     // is the tip asked for.
     m_modules->lez_core.getStatusAsync([self, gen](QString json) {
         if (!self || gen != self->m_generation) {
+            return;
+        }
+        if (self->m_startWanted || self->m_startInFlight) {
+            self->endPoll(gen); // asked of the follower a start since began replacing
             return;
         }
         const bool lezBusy = self->m_lezBusy || QDateTime::currentMSecsSinceEpoch() < self->m_lezBusyUntilMs;
@@ -1248,7 +1265,11 @@ void ExplorerService::indexerCall(const QString& method, const QJsonArray& param
 // ---- The Blockchain node ---------------------------------------------------------------------
 
 QString ExplorerService::nodeUrlFromConfig() const {
-    QString url = QJsonDocument::fromJson(readConfigFile().toUtf8())
+    return nodeUrlOf(readConfigFile());
+}
+
+QString ExplorerService::nodeUrlOf(const QString& configJson) {
+    QString url = QJsonDocument::fromJson(configJson.toUtf8())
                       .object()
                       .value(QStringLiteral("bedrock_config"))
                       .toObject()
@@ -1303,6 +1324,9 @@ void ExplorerService::probeNode(std::function<void()> then) {
                 [self, gen, expected, mode](logos::AsyncResult<LogosResult> chain) {
                     if (!self || gen != self->m_generation) {
                         return;
+                    }
+                    if (chain.error.code == "timeout") {
+                        self->m_followerSafe = false; // as for get_cryptarchia_info
                     }
                     self->m_nodeChainId = chain.ok() && chain.value.success
                                               ? chain.value.value.toString().trimmed() : QString();

@@ -144,6 +144,7 @@ private:
     void finishStart(quint64 gen, int startError);
     void answerStartWaiters(int startError);
     QString snapshotConfig();
+    QString startCopyPath();
     void stopFollower();
     void resetStorage();
     void initRustLoggerIfAsked();
@@ -173,6 +174,7 @@ private:
     // Bring the saved config to this LEZ version's shape, on the network's channel.
     bool normalizeConfigFile();
     QString nodeUrlFromConfig() const;
+    static QString nodeUrlOf(const QString& configJson);
 
     LogosModules* m_modules = nullptr;
     Network m_network;
@@ -210,8 +212,9 @@ private:
     bool m_nodeChecked = false;
     bool m_followerSafe = false;
     QString m_nodeUrl;
-    // The node the running follower was started on.
+    // The node the last start known here was started on (this run's, or an earlier run's copy).
     QString m_followerNodeUrl;
+    bool m_followerNodeKnown = false;
     // The chain id the Blockchain app's node reported, "" when not asked or not answered.
     QString m_nodeChainId;
 
