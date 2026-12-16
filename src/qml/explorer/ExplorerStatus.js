@@ -9,7 +9,7 @@ var State = {
     Stalled: 5, Stopped: 6, StartFailed: 7, Error: 8, Unreachable: 9
 }
 var Source = { Waiting: 0, Node: 1, Indexer: 2, Unavailable: 3 }
-var Node = { Unchecked: 0, Answering: 1, NotRunning: 2, AppNotOpen: 3, OtherNetwork: 4 }
+var Node = { Unchecked: 0, Answering: 1, NotRunning: 2, AppNotOpen: 3, OtherNetwork: 4, CatchingUp: 5 }
 
 // Where the Explorer reads from, in words.
 function sourceText(source) {
@@ -69,6 +69,14 @@ function describe(status, source, height, network) {
         r.title = qsTr("The Blockchain node isn't running")
         r.line = qsTr("The Explorer reads the chain through the Blockchain node on this computer. Start it in the Blockchain app: the Explorer picks it up on its own.")
         r.tone = "error"
+        return r
+    }
+    // The follower waits: started or asked now, it would hold the wallet's calls too.
+    if (node === Node.CatchingUp) {
+        r.chip = qsTr("Node catching up")
+        r.title = qsTr("The Blockchain node is catching up")
+        r.line = qsTr("The Explorer reads the chain once the node is online. Its progress is in the Blockchain app.")
+        r.readable = false
         return r
     }
     if (node === Node.OtherNetwork) {
@@ -148,6 +156,7 @@ function settingsReplyText(action, code, detail) {
         switch (code) {
         case "restarted": return { text: qsTr("Cache deleted. The Explorer is reading the chain again…"), isError: false }
         case "deleted": return { text: qsTr("Cache deleted."), isError: false }
+        case "waits_for_node": return { text: qsTr("The Blockchain node isn't online yet. Delete the cache once it is."), isError: true }
         case "no_config": return { text: qsTr("Save a config before deleting the cache."), isError: true }
         case "reset_failed": return { text: qsTr("Couldn't delete the cache (error %1).").arg(detail), isError: true }
         case "start_failed": return { text: qsTr("Cache deleted, but the Explorer didn't start. %1").arg(startErrorText(Number(detail))), isError: true }
@@ -156,6 +165,7 @@ function settingsReplyText(action, code, detail) {
         switch (code) {
         case "started": return { text: qsTr("Saved. The Explorer is restarting…"), isError: false }
         case "saved": return { text: qsTr("Saved. The Explorer uses it on networks it reads through your node."), isError: false }
+        case "waits_for_node": return { text: qsTr("Saved. The Explorer restarts with it once the Blockchain node is online."), isError: false }
         case "empty": return { text: qsTr("The config is empty."), isError: true }
         case "bad_json": return { text: qsTr("That isn't valid JSON (near character %1).").arg(detail), isError: true }
         case "write_failed": return { text: qsTr("Couldn't save the config."), isError: true }
