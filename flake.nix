@@ -100,7 +100,7 @@
           touch $out
         '';
 
-      # LezIntents end to end, against a fake intents_module (tests/backend).
+      # LezIntents and ExplorerService end to end, against fake modules (tests/backend).
       backendTest = system:
         let pkgs = pkgsFor system;
         in pkgs.stdenv.mkDerivation {
@@ -115,7 +115,7 @@
           cmakeDir = "../tests/backend";
           cmakeFlags = [ "-DLOGOS_SDK_INCLUDE=${logos-module-builder.inputs.logos-cpp-sdk}/cpp" ];
           doCheck = true;
-          checkPhase = "QT_QPA_PLATFORM=offscreen ./backend_test";
+          checkPhase = "QT_QPA_PLATFORM=offscreen ./backend_test && QT_QPA_PLATFORM=offscreen ./explorer_service_test";
           installPhase = "touch $out";
         };
     in

@@ -3,6 +3,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
+#include <QVariant>
+#include <QVariantMap>
 
 #include "explorer_data.h"
 
@@ -44,6 +46,7 @@ enum : int {
     HomeSetupFailed = -1,  // setup_sequencer refused the config (or the home can't be written)
     ConfigRefused = -2,    // the saved config doesn't parse as this LEZ version's
     NotReady = -3,         // lez_core didn't answer yet (still starting): tried again
+    WaitsForNode = -4,     // not started: it waits for the node (a settings answer says so)
 };
 }
 
@@ -55,16 +58,28 @@ enum : int {
     NotRunning = 2,       // nothing answers, or the Blockchain app says its node is off
     AppNotOpen = 3,       // the Blockchain app's module isn't loaded
     OtherNetwork = 4,     // the node's chain id isn't this network's
+    CatchingUp = 5,       // the node runs but isn't online yet (its mode isn't "Online")
 };
+}
+
+// get_cryptarchia_info's "mode" (Online, Bootstrapping, NotStarted): its value is the node's JSON
+// as a string, or already a map. "" when it says none.
+inline QString cryptarchiaMode(const QVariant& info) {
+    const QVariantMap map = info.typeId() == QMetaType::QVariantMap
+                                ? info.toMap()
+                                : QJsonDocument::fromJson(info.toString().toUtf8()).object().toVariantMap();
+    return map.value(QStringLiteral("mode")).toString();
 }
 
 // The node check's verdict (ExplorerNode), from the Blockchain app's blockchain_module:
 //   callError  the call's error code, "" when the module answered ("object_unavailable" or
 //              "timeout": the Blockchain app's module isn't loaded or doesn't answer)
 //   running    get_cryptarchia_info succeeded; its "The node is not running." means false
+//   mode       its "mode", "" when it said none (taken as online, as before modes were read)
 //   chainId    what get_chain_id said, "" when not asked or not answered
 //   expected   this network's chain id from metadata.json, "" when there is none to compare
-inline int nodeVerdict(const QString& callError, bool running, const QString& chainId, const QString& expected) {
+inline int nodeVerdict(const QString& callError, bool running, const QString& mode, const QString& chainId,
+                       const QString& expected) {
     if (!callError.isEmpty()) {
         return ExplorerNode::AppNotOpen;
     }
@@ -73,6 +88,9 @@ inline int nodeVerdict(const QString& callError, bool running, const QString& ch
     }
     if (!expected.isEmpty() && !chainId.isEmpty() && chainId != expected) {
         return ExplorerNode::OtherNetwork;
+    }
+    if (!mode.isEmpty() && mode != QLatin1String("Online")) {
+        return ExplorerNode::CatchingUp;
     }
     return ExplorerNode::Answering;
 }

@@ -134,19 +134,33 @@ static void statusParsers() {
 
 // The node check through the Blockchain app's blockchain_module (ExplorerService::probeNode).
 static void nodeCheck() {
+    const QString online = QStringLiteral("Online");
     // The module isn't loaded or doesn't answer in time: the Blockchain app isn't open.
-    CHECK_EQ(nodeVerdict(QStringLiteral("object_unavailable"), false, QString(), QStringLiteral("0.3.1")), int(ExplorerNode::AppNotOpen));
-    CHECK_EQ(nodeVerdict(QStringLiteral("timeout"), false, QString(), QString()), int(ExplorerNode::AppNotOpen));
+    CHECK_EQ(nodeVerdict(QStringLiteral("object_unavailable"), false, QString(), QString(), QStringLiteral("0.3.1")), int(ExplorerNode::AppNotOpen));
+    CHECK_EQ(nodeVerdict(QStringLiteral("timeout"), false, QString(), QString(), QString()), int(ExplorerNode::AppNotOpen));
     // The module answers "The node is not running.".
-    CHECK_EQ(nodeVerdict(QString(), false, QString(), QStringLiteral("0.3.1")), int(ExplorerNode::NotRunning));
-    // Running, on this network's chain, or with no chain id to compare.
-    CHECK_EQ(nodeVerdict(QString(), true, QStringLiteral("0.3.1"), QStringLiteral("0.3.1")), int(ExplorerNode::Answering));
-    CHECK_EQ(nodeVerdict(QString(), true, QString(), QString()), int(ExplorerNode::Answering));
-    CHECK_EQ(nodeVerdict(QString(), true, QStringLiteral("devnet-x"), QString()), int(ExplorerNode::Answering));
-    // Running on another chain than this network's.
-    CHECK_EQ(nodeVerdict(QString(), true, QStringLiteral("devnet-x"), QStringLiteral("0.3.1")), int(ExplorerNode::OtherNetwork));
+    CHECK_EQ(nodeVerdict(QString(), false, QString(), QString(), QStringLiteral("0.3.1")), int(ExplorerNode::NotRunning));
+    // Running and online, on this network's chain, or with no chain id to compare.
+    CHECK_EQ(nodeVerdict(QString(), true, online, QStringLiteral("0.3.1"), QStringLiteral("0.3.1")), int(ExplorerNode::Answering));
+    CHECK_EQ(nodeVerdict(QString(), true, online, QString(), QString()), int(ExplorerNode::Answering));
+    CHECK_EQ(nodeVerdict(QString(), true, online, QStringLiteral("devnet-x"), QString()), int(ExplorerNode::Answering));
+    // No mode said: taken as online, as before modes were read.
+    CHECK_EQ(nodeVerdict(QString(), true, QString(), QString(), QString()), int(ExplorerNode::Answering));
+    // Running but not online yet: catching up, on this chain or with none to compare.
+    CHECK_EQ(nodeVerdict(QString(), true, QStringLiteral("Bootstrapping"), QStringLiteral("0.3.1"), QStringLiteral("0.3.1")), int(ExplorerNode::CatchingUp));
+    CHECK_EQ(nodeVerdict(QString(), true, QStringLiteral("Bootstrapping"), QString(), QString()), int(ExplorerNode::CatchingUp));
+    CHECK_EQ(nodeVerdict(QString(), true, QStringLiteral("NotStarted"), QString(), QString()), int(ExplorerNode::CatchingUp));
+    // Running on another chain than this network's, online or not.
+    CHECK_EQ(nodeVerdict(QString(), true, online, QStringLiteral("devnet-x"), QStringLiteral("0.3.1")), int(ExplorerNode::OtherNetwork));
+    CHECK_EQ(nodeVerdict(QString(), true, QStringLiteral("Bootstrapping"), QStringLiteral("devnet-x"), QStringLiteral("0.3.1")), int(ExplorerNode::OtherNetwork));
     // The chain id didn't come back: not called another network on a guess.
-    CHECK_EQ(nodeVerdict(QString(), true, QString(), QStringLiteral("0.3.1")), int(ExplorerNode::Answering));
+    CHECK_EQ(nodeVerdict(QString(), true, online, QString(), QStringLiteral("0.3.1")), int(ExplorerNode::Answering));
+
+    // get_cryptarchia_info's mode, from the node's JSON as a string or as a map.
+    CHECK_EQ(cryptarchiaMode(QVariant(QStringLiteral(R"({"mode":"Bootstrapping","slot":12,"height":3})"))), QString("Bootstrapping"));
+    CHECK_EQ(cryptarchiaMode(QVariant(QVariantMap{{"mode", "Online"}})), QString("Online"));
+    CHECK_EQ(cryptarchiaMode(QVariant(QStringLiteral(R"({"slot":12})"))), QString());
+    CHECK_EQ(cryptarchiaMode(QVariant(QStringLiteral("The node is not running."))), QString());
 }
 
 static void config() {
