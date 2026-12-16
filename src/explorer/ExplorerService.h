@@ -141,6 +141,14 @@ private:
     void initRustLoggerIfAsked();
     void probeNode();
     void publishNode(int node);
+    // The follower is started and asked only while its node is online: while the node catches
+    // up, a call that asks the follower holds lez_core, the wallet's calls included.
+    bool followsLocalNode() const;
+    bool nodeReady() const;
+    bool nodeCatchingUp() const;
+    bool readsFollower() const;
+    // A start asked for (a new source, a save) runs once the node is ready.
+    void startIfWanted();
 
     QString configFilePath();
     // A config the backend saved while it ran in ui-host, copied once into the data folder.
@@ -168,6 +176,7 @@ private:
     // The follower's start.
     bool m_startInFlight = false;
     bool m_startAgain = false;
+    bool m_startWanted = false;
     std::vector<std::function<void(int)>> m_startWaiters;
     bool m_followerStarted = false;
     int m_lastStartError = 0;

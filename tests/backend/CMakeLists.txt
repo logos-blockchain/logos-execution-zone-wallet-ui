@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.21)
 project(lez_wallet_ui_backend_test LANGUAGES CXX)
 
-# LezIntents, compiled against fakes/logos_sdk.h instead of the typed clients the builder
-# generates: its deliveries, answers and asks run here end to end, answered by the test.
+# LezIntents and the Explorer's ExplorerService, compiled against fakes/logos_sdk.h instead of the
+# typed clients the builder generates: their calls run here end to end, answered by the test.
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
-find_package(Qt6 REQUIRED COMPONENTS Core Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Network Test)
 
 set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 add_executable(backend_test
@@ -17,3 +17,10 @@ add_executable(backend_test
 # logos_module_context.h is the SDK's own (LOGOS_SDK_INCLUDE); logos_sdk.h is the fake.
 target_include_directories(backend_test BEFORE PRIVATE fakes ${SRC} ${LOGOS_SDK_INCLUDE})
 target_link_libraries(backend_test PRIVATE Qt6::Core Qt6::Test)
+
+add_executable(explorer_service_test
+    explorer_service_test.cpp
+    ${SRC}/explorer/ExplorerService.h
+    ${SRC}/explorer/ExplorerService.cpp)
+target_include_directories(explorer_service_test BEFORE PRIVATE fakes ${SRC})
+target_link_libraries(explorer_service_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
