@@ -130,6 +130,7 @@
           intent-provider = intentProvider system;
           deposit-requests = unitTest system "deposit-requests" ./tests/deposit_requests_test.cpp [ ./src/deposit_requests.cpp ];
           deposit-target = unitTest system "deposit-target" ./tests/deposit_target_test.cpp [ ];
+          sync-chunks = unitTest system "sync-chunks" ./tests/sync_chunks_test.cpp [ ];
           intent-replies = unitTest system "intent-replies" ./tests/intent_replies_test.cpp [ ];
           backend = backendTest system;
         })

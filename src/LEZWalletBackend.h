@@ -141,7 +141,6 @@ private:
     // The one pending retry of a balance read that failed (see updateBalances).
     QTimer* m_balanceRetry = nullptr;
     quint64 m_syncTarget = 0;
-    static constexpr quint64 SYNC_CHUNK_SIZE = 5;
 
     LEZWalletAccountModel* m_accountModel;
     LEZAccountFilterModel* m_filteredAccountModel;

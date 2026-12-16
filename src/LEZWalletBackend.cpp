@@ -24,6 +24,7 @@
 #include "logos_sdk.h"
 
 #include "deposit_target.h"
+#include "sync_chunks.h"
 
 namespace {
 constexpr int POLL_INTERVAL_MS = 15000;
@@ -478,7 +479,7 @@ void LEZWalletBackend::syncNextChunk()
         updateBalances();
         return;
     }
-    const quint64 next = qMin(synced + SYNC_CHUNK_SIZE, m_syncTarget);
+    const quint64 next = sync_chunks::nextBlock(synced, m_syncTarget);
     m_logos->lez_core.sync_to_block(next);
     // Only read lastSyncedBlock between chunks — avoids a sequencer network
     // call (get_current_block_height) on every iteration.

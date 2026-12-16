@@ -25,6 +25,7 @@ logos_module(
         src/deposit_requests.h
         src/deposit_requests.cpp
         src/deposit_target.h
+        src/sync_chunks.h
         src/intent_replies.h
         src/explorer/ExplorerService.h
         src/explorer/ExplorerService.cpp
