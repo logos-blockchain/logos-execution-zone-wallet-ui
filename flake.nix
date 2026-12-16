@@ -39,6 +39,10 @@
         flakeInputs = { inherit logos-module-builder logos-intents-module; };
       };
 
+      # No Windows outputs: lez_core has no Windows package to run on, and blockchain_module
+      # (optional) publishes no Windows contract, so that build stops anyway.
+      systemsOf = attrs: builtins.removeAttrs attrs [ "x86_64-windows" ];
+
       pkgsFor = system: logos-module-builder.inputs.nixpkgs.legacyPackages.${system};
 
       # `nix run .#ui-tests` also opens the probe beside the app, every request opened at once
@@ -115,22 +119,21 @@
           installPhase = "touch $out";
         };
     in
-    # x86_64-windows is a cross target: no probe, runner or check there.
     module // {
       packages = builtins.mapAttrs (system: packages:
-        if system == "x86_64-windows" then packages
-        else packages // { intent-probe = probe.packages.${system}.install; }) module.packages;
+        packages // { intent-probe = probe.packages.${system}.install; })
+        (systemsOf module.packages);
       apps = builtins.mapAttrs (system: apps:
-        if system == "x86_64-windows" || !(apps ? ui-tests) then apps else withProbe system apps)
-        module.apps;
-      checks = builtins.mapAttrs (system: checks:
-        if system == "x86_64-windows" then checks else checks // {
+        if apps ? ui-tests then withProbe system apps else apps)
+        (systemsOf module.apps);
+      checks = builtins.mapAttrs (system: checks: checks // {
           intent-provider = intentProvider system;
           deposit-requests = unitTest system "deposit-requests" ./tests/deposit_requests_test.cpp [ ./src/deposit_requests.cpp ];
           deposit-target = unitTest system "deposit-target" ./tests/deposit_target_test.cpp [ ];
           intent-replies = unitTest system "intent-replies" ./tests/intent_replies_test.cpp [ ];
           backend = backendTest system;
         })
-        module.checks;
-    };
+        (systemsOf module.checks);
+    } // builtins.listToAttrs (map (name: { inherit name; value = systemsOf module.${name}; })
+      (builtins.filter (name: module ? ${name}) [ "devShells" "configFor" ]));
 }
