@@ -317,7 +317,7 @@ Rectangle {
     Connections {
         target: root.backend
         enabled: root.backend !== null
-        // Once a sync has caught up, not on every 100-block chunk of it.
+        // Once a sync has caught up, not on every chunk of it.
         function onLastSyncedBlockChanged() {
             if (root.backend.lastSyncedBlock >= root.backend.currentBlockHeight)
                 accountInfoStore.refresh()
