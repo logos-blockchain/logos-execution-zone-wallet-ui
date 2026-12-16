@@ -145,6 +145,8 @@ private:
     void answerStartWaiters(int startError);
     QString snapshotConfig();
     QString startCopyPath();
+    QString followerRecordPath();
+    bool recordFollower(const QString& startCopy);
     void stopFollower();
     void resetStorage();
     void initRustLoggerIfAsked();
@@ -212,7 +214,7 @@ private:
     bool m_nodeChecked = false;
     bool m_followerSafe = false;
     QString m_nodeUrl;
-    // The node the last start known here was started on (this run's, or an earlier run's copy).
+    // The node of the last start sent (this run's, or an earlier run's record).
     QString m_followerNodeUrl;
     bool m_followerNodeKnown = false;
     // The chain id the Blockchain app's node reported, "" when not asked or not answered.

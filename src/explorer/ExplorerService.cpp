@@ -99,10 +99,10 @@ void ExplorerService::attach(LogosModules* modules, const QString& dataDir, cons
 void ExplorerService::start() {
     migrateLegacyConfig();
     // A follower an earlier run of this app started may still run in lez_core (shutdown leaves
-    // one whose node is catching up): it runs on that start's copy of the config.
-    QFile lastStart(startCopyPath());
-    if (lastStart.open(QIODevice::ReadOnly)) {
-        m_followerNodeUrl = nodeUrlOf(QString::fromUtf8(lastStart.readAll()));
+    // one whose node is catching up): its config was recorded when its start was sent.
+    QFile follower(followerRecordPath());
+    if (follower.open(QIODevice::ReadOnly)) {
+        m_followerNodeUrl = nodeUrlOf(QString::fromUtf8(follower.readAll()));
         m_followerNodeKnown = true;
     }
     // The saved config, or on first launch the default, so the editor shows what the follower
@@ -419,8 +419,6 @@ void ExplorerService::startFollower(std::function<void(int)> done) {
         finishStart(gen, ExplorerStartError::HomeSetupFailed);
         return;
     }
-    m_followerNodeUrl = nodeUrlFromConfig();
-    m_followerNodeKnown = true;
     initRustLoggerIfAsked();
 
     // stop_sequencer, then start_sequencer with the config: a restart that picks up Settings
@@ -428,8 +426,19 @@ void ExplorerService::startFollower(std::function<void(int)> done) {
     // and the default 127.0.0.1:3040 is where a local LEZ sequencer (the wallet's "Local"
     // network) listens.
     auto run = [self, gen, config]() {
-        self->m_modules->lez_core.stop_sequencerAsync([self, gen, config](qlonglong) {
+        self->m_modules->lez_core.stop_sequencerAsyncResult([self, gen, config](logos::AsyncResult<qlonglong> stopped) {
             if (!self) {
+                return;
+            }
+            // Answered, whatever its code (an error when nothing ran), lez_core has let go of the
+            // follower it ran. Not answered, that follower may still run: no start, and the
+            // record of it stays.
+            if (!stopped.ok()) {
+                self->finishStart(gen, ExplorerStartError::NotReady);
+                return;
+            }
+            if (!self->recordFollower(config)) {
+                self->finishStart(gen, ExplorerStartError::HomeSetupFailed);
                 return;
             }
             const QString overrides = compactJson(QJsonObject{
@@ -553,11 +562,29 @@ void ExplorerService::answerStartWaiters(int startError) {
     }
 }
 
-// sequencer_config.start.json beside the saved config. It is kept after the start: it says what
-// a follower still running was started on, after a reopen too. The last start's copy is replaced:
-// that start has returned, and lez_core read its copy as it began.
+// sequencer_config.start.json beside the saved config. The last start's copy is replaced: that
+// start has returned, and lez_core read its copy as it began.
 QString ExplorerService::startCopyPath() {
     return QFileInfo(configFilePath()).dir().filePath(QStringLiteral("sequencer_config.start.json"));
+}
+
+// sequencer_config.follower.json: what the follower that may run was started on, kept for a
+// reopen too. Replaced only once the follower before it is stopped, as its start is sent.
+QString ExplorerService::followerRecordPath() {
+    return QFileInfo(configFilePath()).dir().filePath(QStringLiteral("sequencer_config.follower.json"));
+}
+
+bool ExplorerService::recordFollower(const QString& startCopy) {
+    const QString record = followerRecordPath();
+    QFile::remove(record);
+    QFile copy(startCopy);
+    if (!copy.open(QIODevice::ReadOnly) || !QFile::copy(startCopy, record)) {
+        qWarning() << "ExplorerService: can't record the follower's config in" << record;
+        return false;
+    }
+    m_followerNodeUrl = nodeUrlOf(QString::fromUtf8(copy.readAll()));
+    m_followerNodeKnown = true;
+    return true;
 }
 
 QString ExplorerService::snapshotConfig() {
@@ -581,8 +608,8 @@ bool isLocalUrl(const QString& url) {
 
 // The node check is the Blockchain app's node, on this computer: it says nothing about a node
 // elsewhere set in Settings, which is taken as it comes. Asked of the saved config (what the next
-// start reads) and of the follower: what the last start known here was started on (stopped since
-// or not: it may still run), else the saved config.
+// start reads) and of the follower: what the last start sent was started on (stopped since or
+// not: it may still run), else the saved config.
 bool ExplorerService::followsLocalNode() const {
     return isLocalUrl(nodeUrlFromConfig());
 }
