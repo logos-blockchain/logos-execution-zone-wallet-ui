@@ -156,13 +156,31 @@ test("accounts: a new public account appears and Creating… clears; a failed on
   if (!/Couldn't create a public account/.test(r.notice)) throw new Error(`no failure shown: ${r.notice}`);
 });
 
-test("accounts: the account page's way back is the page header", async (app) => {
+test("accounts: the account page's way back is a small \"All accounts\" row, not a title", async (app) => {
   await walletOpen(app);
   const account = await firstPublicAccount(app);
   await onAppView(app, `(function () { root.currentTab = "balance"; appView.openAccountId = "${account}"; return true })()`);
   await until(app, "the account page", async () => (await onNamed(app, "lezAccountPage", "visible")) === true);
-  expectEqual(await onNamed(app, "lezAccountBack", "canGoBack"), true, "the header's back button");
-  await onNamed(app, "lezAccountBack", "backRequested()");
+  // The first text under the way back: what it reads and how big.
+  const back = JSON.parse(await onNamed(app, "lezAccountBack", `(function () {
+      var label = null;
+      function walk(items) {
+          for (var i = 0; i < items.length && !label; i++) {
+              var it = items[i];
+              if (it.visible && typeof it.text === "string" && it.text.length > 0 && it.font) label = it;
+              else walk(it.children);
+          }
+      }
+      walk(children);
+      return JSON.stringify({ text: label ? label.text : null, pixelSize: label ? label.font.pixelSize : null,
+                              height: height, width: width, columnWidth: parent.width,
+                              primaryText: Theme.typography.primaryText, pageTitleText: Theme.typography.pageTitleText });
+  })()`));
+  expectEqual(back.text, "All accounts", "the way back's text");
+  expectEqual(back.pixelSize, back.primaryText, `the way back's size (pageTitleText is ${back.pageTitleText})`);
+  if (!(back.height >= 44)) throw new Error(`the way back is ${back.height} px high, under a 44 px tap target`);
+  if (!(back.width < back.columnWidth)) throw new Error(`the way back spans the column (${back.width} of ${back.columnWidth}): a tap beside it counts`);
+  await onNamed(app, "lezAccountBack", "clicked()");
   await until(app, "the list again", async () => (await onAppView(app, "appView.openAccountId")) === "");
 });
 
