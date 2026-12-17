@@ -70,11 +70,10 @@ Item {
             spacing: Theme.spacing.medium
 
             // ‹ All accounts, the way back: a small row, not this page's title (the account's
-            // name is). It mirrors LogosSections' BackRow, which the design system doesn't
-            // export yet: the whole row is the target, as wide as its content, so a tap beside
-            // it doesn't count. Make it LogosBackRow once the design system exports one and
-            // Basecamp ships it. Pressed colour and radius: Theme.controls.navigation's
-            // defaults, as Basecamp 0.4.2's design system has no navigation tokens.
+            // name is). It looks like LogosSections' back row: the whole row is the target,
+            // as wide as its content, so a tap beside it doesn't count. Pressed colour and
+            // radius: Theme.controls.navigation's defaults, as Basecamp 0.4.2's design system
+            // has no navigation tokens.
             LogosAbstractButton {
                 id: backRow
                 objectName: "lezAccountBack"
