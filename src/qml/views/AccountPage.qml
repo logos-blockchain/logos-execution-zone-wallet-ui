@@ -5,7 +5,6 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 import Logos.Icons
-import Logos.Layouts
 
 import "../controls"
 import "../Format.js" as Format
@@ -70,13 +69,46 @@ Item {
             width: Math.min(root.pageMaxWidth, scroll.availableWidth - 2 * Theme.pageMargin(scroll.availableWidth))
             spacing: Theme.spacing.medium
 
-            // ‹ Accounts, the way back: the page header's back button.
-            LogosPageHeader {
+            // ‹ All accounts, the way back: a small row, not this page's title (the account's
+            // name is). It mirrors LogosSections' BackRow, which the design system doesn't
+            // export yet: the whole row is the target, as wide as its content, so a tap beside
+            // it doesn't count. Make it LogosBackRow once the design system exports one and
+            // Basecamp ships it. Pressed colour and radius: Theme.controls.navigation's
+            // defaults, as Basecamp 0.4.2's design system has no navigation tokens.
+            LogosAbstractButton {
+                id: backRow
                 objectName: "lezAccountBack"
-                Layout.fillWidth: true
-                title: qsTr("Accounts")
-                canGoBack: true
-                onBackRequested: root.backRequested()
+                Layout.fillWidth: false
+                Layout.alignment: Qt.AlignLeft
+                // As wide as its content; the right padding matches the ‹'s inset on the left.
+                rightPadding: Theme.spacing.small
+                implicitWidth: implicitContentWidth + leftPadding + rightPadding
+                implicitHeight: Theme.size.touchTarget
+                Accessible.name: qsTr("Back to %1").arg(backLabel.text)
+                onClicked: root.backRequested()
+
+                background: Rectangle {
+                    radius: Theme.spacing.radiusLarge
+                    color: backRow.pressed ? Theme.palette.pressed : "transparent"
+                }
+                contentItem: RowLayout {
+                    spacing: Theme.spacing.tiny
+                    LogosIcon {
+                        Layout.leftMargin: Theme.spacing.small
+                        Layout.preferredWidth: Theme.size.iconMedium
+                        Layout.preferredHeight: Theme.size.iconMedium
+                        source: LogosIcons.back
+                    }
+                    LogosText {
+                        id: backLabel
+                        Layout.fillWidth: true
+                        text: qsTr("All accounts")
+                        elide: Text.ElideRight
+                        wrapMode: Text.NoWrap
+                        font.pixelSize: Theme.typography.primaryText
+                        font.weight: Theme.typography.weightMedium
+                    }
+                }
             }
 
             // Name, kind, balance and Send, centred on the column.
