@@ -159,15 +159,24 @@ Item {
         // the reserve a private one carries.
         readonly property string heldLepta: !fee ? "" : String((publicFee ? fee.max_fee : fee.reserve) || "")
         readonly property string revertReason: dryRun && dryRun.revert_reason ? String(dryRun.revert_reason) : ""
+        // The account the fee comes out of, as the estimate names it (hex). A private send may
+        // pay it inside the proof from another of this wallet's private accounts: then From
+        // gives only the amount.
+        readonly property string payerId: fee && fee.payer ? Base58.decode(String(fee.payer)) : ""
+        readonly property bool otherPayer: payerId.length > 0 && fromId.length > 0
+                                           && payerId.toLowerCase() !== fromId.toLowerCase()
         readonly property string amountLepta: Units.toLepta(Units.normalizeInput(amountField.text.trim()))
         readonly property string totalLepta: feeLepta.length > 0 && amountLepta.length > 0
                                              ? Units.sumLepta([amountLepta, feeLepta]) : ""
+        // What leaves the From account.
+        readonly property string spentLepta: otherPayer ? (feeLepta.length > 0 ? amountLepta : "") : totalLepta
         readonly property string balanceLepta: fromCombo.visible ? fromCombo.currentBalance : ""
-        readonly property string balanceAfter: totalLepta.length > 0 && balanceLepta.length > 0
-                                               ? Units.subLepta(balanceLepta, totalLepta) : ""
+        readonly property string balanceAfter: spentLepta.length > 0 && balanceLepta.length > 0
+                                               ? Units.subLepta(balanceLepta, spentLepta) : ""
         // The sequencer holds the fee cap before it moves the amount, so the account needs the
         // amount plus what's held, not only plus the expected fee.
         readonly property string neededLepta: amountLepta.length === 0 || feeLepta.length === 0 ? ""
+            : otherPayer ? amountLepta
             : Units.sumLepta([amountLepta,
                               heldLepta.length > 0 && Units.compareLepta(heldLepta, feeLepta) > 0 ? heldLepta : feeLepta])
         // More than the account holds at all: known before any fee, and the dry run itself
@@ -178,6 +187,7 @@ Item {
                                           && Units.subLepta(balanceLepta, neededLepta).length === 0
         // The most this account can send with this fee: what Max fills in.
         readonly property string sendableLepta: balanceLepta.length === 0 || feeLepta.length === 0 ? ""
+            : otherPayer ? balanceLepta
             : Units.subLepta(balanceLepta,
                              heldLepta.length > 0 && Units.compareLepta(heldLepta, feeLepta) > 0 ? heldLepta : feeLepta)
         // The least max fee the sequencer accepts for a public send: under it, it refuses.
@@ -242,6 +252,27 @@ Item {
         readonly property bool senderListed: fromPrivate === toPrivate && fromId.length > 0
         readonly property int ownChoices: ownAccounts.count - (senderListed ? 1 : 0)
 
+        // Under the fee: the total and From's balance after; only the balance after when
+        // another account pays the fee, since From then gives only the amount.
+        function totalText() {
+            if (otherPayer)
+                return balanceAfter.length > 0 ? qsTr("Balance after ≈ %1").arg(Units.format(balanceAfter)) : ""
+            return balanceAfter.length > 0
+                   ? qsTr("Total ≈ %1 · Balance after ≈ %2").arg(Units.format(totalLepta)).arg(Units.format(balanceAfter))
+                   : qsTr("Total ≈ %1").arg(Units.format(totalLepta))
+        }
+
+        // The account that pays the fee, in words: "Savings (private)" for one of this
+        // wallet's private accounts, else its short address (no kind we don't know).
+        function payerLabel() {
+            for (var i = 0; i < privateRows.count; ++i) {
+                var o = privateRows.objectAt(i) as AccountName
+                if (o && o.accountId.toLowerCase() === payerId.toLowerCase())
+                    return qsTr("%1 (private)").arg(fromCombo.nameFor(o.name, o.accountId))
+            }
+            return fromCombo.nameFor("", payerId)
+        }
+
         // A picked account shows as "Name · short address", read-only, with the clear button.
         function clearTo() {
             ownTo = ""
@@ -267,6 +298,18 @@ Item {
                 && typeof obj.nullifier_public_key === "string" && obj.nullifier_public_key.length > 0
                 && typeof obj.viewing_public_key === "string" && obj.viewing_public_key.length > 0
         }
+    }
+
+    // This wallet's private accounts, to name the one a private fee is paid from.
+    component AccountName: QtObject {
+        required property var model
+        readonly property string accountId: model.accountId || ""
+        readonly property string name: model.name || ""
+    }
+    Instantiator {
+        id: privateRows
+        model: root.privateAccountModel
+        delegate: AccountName {}
     }
 
     // The recipient kind changes with the type, and a picked account may now be the sender.
@@ -399,7 +442,10 @@ Item {
             var f = res.ok && res.report ? res.report.fee : null
             if (!f) { d.estimateError = res.error || ""; return }
             var held = String((f.kind === "public" ? f.max_fee : f.reserve) || "")
-            var max = Units.subLepta(balance, held)
+            // Another account pays the fee: From can send all it holds.
+            var payer = f.payer ? Base58.decode(String(f.payer)) : ""
+            var max = payer.length > 0 && payer.toLowerCase() !== req.args[0].toLowerCase()
+                      ? balance : Units.subLepta(balance, held)
             if (!max || max === "0") {
                 d.estimateError = qsTr("Not enough to cover the fee.")
                 return
@@ -685,13 +731,20 @@ Item {
                     }
                 }
                 LogosText {
+                    objectName: "lezSendFeePayerLine"
+                    Layout.fillWidth: true
+                    visible: !d.estimating && d.feeLepta.length > 0 && d.otherPayer
+                    wrapMode: Text.WordWrap
+                    text: d.otherPayer ? qsTr("The fee is paid from %1, so this account sends only the amount.").arg(d.payerLabel()) : ""
+                    color: Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.secondaryText
+                }
+                LogosText {
                     objectName: "lezSendTotalLine"
                     Layout.fillWidth: true
-                    visible: !d.estimating && d.totalLepta.length > 0 && !d.cantCover
+                    visible: !d.estimating && d.totalLepta.length > 0 && !d.cantCover && text.length > 0
                     wrapMode: Text.WordWrap
-                    text: d.balanceAfter.length > 0
-                          ? qsTr("Total ≈ %1 · Balance after ≈ %2").arg(Units.format(d.totalLepta)).arg(Units.format(d.balanceAfter))
-                          : qsTr("Total ≈ %1").arg(Units.format(d.totalLepta))
+                    text: d.totalText()
                     color: Theme.palette.textSecondary
                     font.pixelSize: Theme.typography.secondaryText
                 }
