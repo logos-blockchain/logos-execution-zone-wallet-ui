@@ -201,6 +201,70 @@ test("bridge: the deposit account dialog says deposits usually arrive within min
   saysMinutesThenFinal(await onView(app, textsUnder("receiveDepositDialog.contentItem")), "the deposit account dialog");
 });
 
+// A private send can pay its fee inside the proof from another of the wallet's private
+// accounts (lez_core reports it as fee.payer, Base58): the form names that account, and the
+// From account's numbers count only the amount. Estimates are answered here, in the same
+// evaluation, so the unreachable sequencer's own answers can't overwrite them.
+test("send: a fee paid from another private account is named, and From loses only the amount", async (app) => {
+  await walletOpen(app);
+  await onView(app, `root.currentTab = "send"`);
+  const A = "aa".repeat(32), P = "cc".repeat(32);
+  // The Shielded form from a public account A (0.100990864) to private keys, 0.001.
+  const setUp = `
+      transferTypeBar.currentIndex = 2
+      fromCombo.model = Qt.createQmlObject('import QtQuick; ListModel { ListElement { accountId: "${A}"; name: "A"; balance: "100990864" } }', fromCombo)
+      fromCombo.currentIndex = 0
+      root.privateAccountModel = Qt.createQmlObject('import QtQuick; ListModel { ListElement { accountId: "${P}"; name: "Savings"; balance: "359481564" } }', root)
+      toField.text = '{"nullifier_public_key":"ab","viewing_public_key":"cd"}'
+      amountField.text = "0.001"`;
+  const report = (payerHex, kind) => `({ is_dry_run: true,
+      dry_run: { fee_at_head: "5181024", reserve_at_head: "0" },
+      fee: { kind: "${kind}", payer: Base58.encode("${payerHex}"), reserve: "6000000", tip: "0" } })`;
+  // The lines by objectName, so a line that doesn't exist reads as hidden and empty.
+  const read = `(function () {
+      function named(it, name) {
+          if (!it) return null
+          if (it.objectName === name) return it
+          for (var i = 0; i < it.children.length; i++) { var f = named(it.children[i], name); if (f) return f }
+          return null
+      }
+      var payer = named(root, "lezSendFeePayerLine"), total = named(root, "lezSendTotalLine")
+      return JSON.stringify({ payerShown: !!payer && payer.visible, payer: payer ? payer.text : "",
+                              total: total ? total.text : "", cantCover: d.cantCover, sendable: d.sendableLepta })
+  })()`;
+
+  // Another private account pays.
+  const other = JSON.parse(await onNamed(app, "lezSendFeeBlock", `(function () {
+      ${setUp}
+      d.estimate = ${report(P, "private")}; d.estimating = false
+      return ${read}
+  })()`));
+  if (!/^Balance after ≈ 0\.099990864\b/.test(other.total)) throw new Error(`From's balance after (amount only): ${other.total}`);
+  expectEqual(other.sendable, "100990864", "what From can send");
+  expectEqual(other.cantCover, false, "can't cover");
+  expectEqual(other.payerShown, true, "the payer line when another account pays");
+  if (!/Savings \(private\)/.test(other.payer)) throw new Error(`payer not named: ${other.payer}`);
+
+  // Max: the whole balance when another account pays (its estimate answered here).
+  const max = await onNamed(app, "lezSendFeeBlock", `(function () {
+      root.fillMax()
+      root.feeEstimated(d.lastTicket, { ok: true, report: ${report(P, "private")} })
+      return amountField.text
+  })()`);
+  expectEqual(max.replace(/[.,]/, "."), "0.100990864", "Max when another account pays");
+
+  // From pays: no payer line, and Total and Balance after count the fee.
+  const self = JSON.parse(await onNamed(app, "lezSendFeeBlock", `(function () {
+      ${setUp}
+      d.estimate = ${report(A, "private")}; d.estimating = false
+      return ${read}
+  })()`));
+  expectEqual(self.payerShown, false, "the payer line when From pays");
+  if (!/^Total ≈ 0\.006181024\b.* · Balance after ≈ 0\.09480984\b/.test(self.total))
+    throw new Error(`Total and Balance after when From pays: ${self.total}`);
+  await onNamed(app, "lezSendFeeBlock", `(function () { d.estimate = null; toField.text = ""; amountField.text = ""; return true })()`);
+});
+
 // Last: it replaces the From list with a test model.
 test("send: From is picked by balance once, and never moved after", async (app) => {
   await walletOpen(app);
