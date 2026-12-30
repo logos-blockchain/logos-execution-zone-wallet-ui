@@ -12,7 +12,6 @@ Item {
     id: root
 
     property bool savedWallet: false
-    property string storagePath: ""
     property string errorMessage: ""
     property bool busy: false
 
@@ -79,17 +78,6 @@ Item {
         }
 
         // ---- A wallet here: unlock the last used ----
-
-
-        LogosText {
-            objectName: "lezUnlockStoragePath"
-            Layout.fillWidth: true
-            visible: root.savedWallet && root.storagePath.length > 0
-            text: root.storagePath
-            color: Theme.palette.textSecondary
-            font.pixelSize: Theme.typography.secondaryText
-            elide: Text.ElideMiddle
-        }
 
         LogosTextField {
             id: passwordField

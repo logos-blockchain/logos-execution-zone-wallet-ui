@@ -20,8 +20,6 @@ ColumnLayout {
     property string busyMessage: ""
     // A wallet saved here: the home screen asks for its password.
     property bool savedWallet: false
-    property string savedConfigPath: ""
-    property string savedStoragePath: ""
     property bool unlockBusy: false
 
     // depositChannelId: for Local or Custom, the channel the person gave (64 hex), else "".
@@ -169,7 +167,6 @@ ColumnLayout {
         Layout.fillHeight: true
         visible: d.step === "welcome"
         savedWallet: root.savedWallet
-        storagePath: root.savedStoragePath
         busy: root.unlockBusy
         onUnlockRequested: (password) => root.unlockWallet(password)
         onExploreRequested: root.exploreRequested()

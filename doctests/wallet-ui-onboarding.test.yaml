@@ -446,8 +446,8 @@ sections:
       The successful create saved its paths. On the next launch the backend finds
       them and confirms both files are still on disk, but it can't open the wallet
       by itself: lez_core encrypts the storage with the wallet's password. So the
-      home screen asks for it, on a card that names the wallet file, with
-      **Unlock** first and **Open another wallet** one step away.
+      home screen asks for it, with **Unlock** first and **Open another wallet**
+      one step away.
 
       The view shows a brief loading state first. It has to: whether there is a
       wallet here is not known until the `lez_core` handshake settles, so
@@ -466,7 +466,7 @@ sections:
               action: wait_for
               texts: ["LEZ App", "Unlock", "Open another wallet"]
               timeout: 60000
-              text: "The saved wallet is offered first; its file is named above the password."
+              text: "The saved wallet is offered first: all it asks for is the password."
               screenshot: "onboarding-unlock.png"
 
             - name: "Let the page transition settle"
