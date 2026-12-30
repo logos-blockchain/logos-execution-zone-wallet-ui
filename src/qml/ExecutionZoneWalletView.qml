@@ -1022,11 +1022,8 @@ Rectangle {
                 devnetUrl: root.backend ? root.backend.devnetUrl : ""
                 testnetUrl: root.backend ? root.backend.testnetUrl : ""
                 localhostUrl: root.backend ? root.backend.localhostUrl : ""
-                // A saved wallet: the home screen asks for its password; "I already have a
-                // wallet" starts from its paths.
+                // A saved wallet: the home screen asks for its password.
                 savedWallet: d.needsPassword
-                savedConfigPath: root.backend ? root.backend.configPath : ""
-                savedStoragePath: root.backend ? root.backend.storagePath : ""
 
                 onUnlockWallet: function(password) {
                     if (!root.backend) return
